@@ -113,6 +113,21 @@ class OutgoingSendHooks:
     def wrapped_count(self) -> int:
         return len(self._wrapped)
 
+    @property
+    def wrapped_names(self) -> list[str]:
+        """被接管的发送入口清单，形如 ``["AiocqhttpMessageEvent.send", "Context.send_message"]``。
+
+        只读快照：面板「状态」页据此展示接管面有多大，也方便用户判断某个适配器到底有没有被拦。
+        """
+        return [f"{cls.__name__}.{attr}" for cls, attr, _original in self._wrapped]
+
+    @property
+    def context_hooked(self) -> bool:
+        """``Context.send_message`` 是否被本插件接管（主动推送的唯一公共入口）。"""
+        return any(
+            cls is Context and attr == "send_message" for cls, attr, _original in self._wrapped
+        )
+
     def install(self) -> int:
         """包装当前可见的全部发送入口，返回本次接管的方法数。"""
         if self not in _ACTIVE_HOOKS:
