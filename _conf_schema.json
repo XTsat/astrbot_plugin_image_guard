@@ -1,0 +1,53 @@
+{
+  "enable": {
+    "type": "bool",
+    "description": "出图审核（所有图片先审后发）",
+    "hint": "打开后所有要发出的图片都先跑一次本地 NSFW 检测：检出裸露部位就只糊这些位置；检测跑不起来时按「审核失败时」处理，绝不放没审核结论的图出去。会接管整个机器人的发送（含其它插件与 LLM 主动发的图）",
+    "default": false
+  },
+  "fail_mode": {
+    "type": "string", "description": "审核失败时",
+    "hint": "检测不可用、超时或取不到图时：整张糊 = 糊掉整张照发（不需要模型）；不发这张 = 直接拦下；原图放行 = 照发",
+    "default": "blur", "options": ["blur", "drop", "pass"],
+    "labels": ["整张糊", "不发这张", "原图放行"]
+  },
+  "max_images": {
+    "type": "int", "description": "单条消息最多审几张",
+    "hint": "默认 8，0 = 不限；超出的图按「审核失败时」处理",
+    "default": 8, "slider": {"min": 0, "max": 32, "step": 1}
+  },
+  "timeout": {
+    "type": "int", "description": "单张审核超时（秒）",
+    "hint": "默认 20；超时按「审核失败时」处理，不卡死发送链路",
+    "default": 20, "slider": {"min": 5, "max": 120, "step": 5}
+  },
+  "notice": {
+    "type": "bool", "description": "拦下图后补一句提示",
+    "hint": "默认关闭；打开后那条消息里多一句「有 N 张图片未通过审核，已拦下」",
+    "default": false
+  },
+  "censor": {
+    "type": "object", "description": "打码",
+    "items": {
+      "style": {"type": "string", "description": "打码样式", "default": "mosaic",
+                "options": ["mosaic", "blur", "bar"], "labels": ["马赛克", "高斯模糊", "黑条"]},
+      "block": {"type": "int", "description": "马赛克块大小", "default": 14,
+                "slider": {"min": 4, "max": 48, "step": 2}},
+      "padding": {"type": "int", "description": "打码框外扩像素", "default": 12,
+                  "slider": {"min": 0, "max": 64, "step": 2}},
+      "full_area": {"type": "float", "description": "整张打码的面积阈值", "default": 0.3,
+                    "slider": {"min": 0.0, "max": 1.0, "step": 0.05}}
+    }
+  },
+  "model": {
+    "type": "object", "description": "模型与检测",
+    "items": {
+      "preset": {"type": "string", "description": "模型档位", "default": "anime_n"},
+      "threshold": {"type": "float", "description": "检测阈值", "default": 0.03,
+                    "slider": {"min": 0.01, "max": 0.3, "step": 0.01}},
+      "imgsz": {"type": "int", "description": "推理输入尺寸", "default": 960,
+                "slider": {"min": 320, "max": 1600, "step": 32}},
+      "auto_download": {"type": "bool", "description": "缺失时自动下载权重", "default": true}
+    }
+  }
+}
