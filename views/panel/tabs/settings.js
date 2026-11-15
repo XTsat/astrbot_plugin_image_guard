@@ -1,0 +1,262 @@
+// 设置页：把插件配置（_conf_schema.json）表单化，改完直接存回插件并热应用到运行中的审核。
+// 接口：GET panel/settings · POST panel/settings { values: {"组.键": 值} }
+export default {
+  id: "settings",
+  title: "设置",
+
+  mount(root, ctx) {
+    const { el, api, toast, escapeHtml, EP } = ctx;
+
+    const state = { schema: [], byPath: new Map(), baseline: {}, saving: false };
+
+    // 分组的中文名：后端只给父级 key，插件里就这么几组，认不出来的直接显示 key
+    const GROUP_LABELS = {
+      "": "基础",
+      censor: "打码",
+      model: "模型与检测",
+    };
+
+    root.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h2>设置</h2>
+            <p class="hint">保存会立即应用到运行中的审核，<b>不需要重载插件</b>。改完点右上角「保存」。</p>
+            <p class="hint" id="cfgNote"></p>
+          </div>
+          <div class="row-actions">
+            <span id="cfgState" class="badge"></span>
+            <button id="cfgReload" class="ghost" type="button">重读</button>
+            <button id="cfgSave" class="primary" type="button">保存</button>
+          </div>
+        </div>
+        <div id="cfgGroups" class="stack"></div>
+      </div>`;
+
+    const container = root.querySelector("#cfgGroups");
+
+    function splitGroups(schema) {
+      const order = [];
+      const map = new Map();
+      for (const item of schema || []) {
+        const key = item.group || "";
+        if (!map.has(key)) {
+          map.set(key, []);
+          order.push(key);
+        }
+        map.get(key).push(item);
+      }
+      // 顶层项在前，其余按后端给的顺序
+      order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
+      return order.map((key) => ({ key, items: map.get(key) }));
+    }
+
+    function placeholderOf(item) {
+      if (item.default === undefined || item.default === null) return "";
+      return `默认 ${item.default}`;
+    }
+
+    function control(item) {
+      const id = `f_${String(item.path).replace(/[^\w]/g, "_")}`;
+      const key = `data-key="${escapeHtml(item.path)}"`;
+      const type = String(item.type || "string");
+
+      if (type === "bool") {
+        return `<label class="check-inline"><input type="checkbox" id="${id}" ${key}${
+          item.value ? " checked" : ""
+        } /> <span>${item.value ? "已开启" : "已关闭"}</span></label>`;
+      }
+
+      const options = Array.isArray(item.options) ? item.options : [];
+      if (options.length) {
+        const labels = Array.isArray(item.labels) ? item.labels : [];
+        const body = options
+          .map((value, index) => {
+            const same = String(value) === String(item.value);
+            return `<option value="${escapeHtml(value)}"${same ? " selected" : ""}>${escapeHtml(
+              labels[index] || value,
+            )}</option>`;
+          })
+          .join("");
+        return `<select id="${id}" ${key}>${body}</select>`;
+      }
+
+      if (type === "int" || type === "float") {
+        const step = (item.slider && item.slider.step) || (type === "float" ? 0.01 : 1);
+        const value = item.value === undefined || item.value === null ? "" : item.value;
+        // 有 slider 就给「滑块 + 数字框」，滑块只负责调，数字框才是提交值
+        if (item.slider && item.slider.min !== undefined && item.slider.max !== undefined) {
+          const min = Number(item.slider.min);
+          const max = Number(item.slider.max);
+          return `<input type="range" data-slider="${id}" min="${min}" max="${max}" step="${step}" value="${escapeHtml(
+            value,
+          )}" title="${escapeHtml(placeholderOf(item))}" />
+            <input type="number" id="${id}" ${key} min="${min}" max="${max}" step="${step}" value="${escapeHtml(
+              value,
+            )}" placeholder="${escapeHtml(placeholderOf(item))}" />`;
+        }
+        return `<input type="number" id="${id}" ${key} step="${step}" value="${escapeHtml(
+          value,
+        )}" placeholder="${escapeHtml(placeholderOf(item))}" />`;
+      }
+
+      return `<input type="text" id="${id}" ${key} value="${escapeHtml(
+        item.value === undefined || item.value === null ? "" : item.value,
+      )}" placeholder="${escapeHtml(placeholderOf(item))}" />`;
+    }
+
+    function render() {
+      const groups = splitGroups(state.schema);
+      state.byPath = new Map(state.schema.map((item) => [item.path, item]));
+
+      if (!state.schema.length) {
+        container.innerHTML = '<div class="card"><div class="hint">没有读到配置项：后端可能还没开始上报 schema。</div></div>';
+        return;
+      }
+
+      container.innerHTML = groups
+        .map((group) => {
+          const rows = group.items
+            .map((item) => {
+              return `<div class="form-row">
+                <div class="label">
+                  <b>${escapeHtml(item.description || item.path)}</b>
+                  <span class="key">${escapeHtml(item.path)}</span>
+                </div>
+                <div class="control">${control(item)}</div>
+                <div class="help">${item.hint ? escapeHtml(item.hint) : ""}</div>
+              </div>`;
+            })
+            .join("");
+          const label = GROUP_LABELS[group.key] ?? group.key;
+          return `<div class="card">
+            <div class="card-head">
+              <h2>${escapeHtml(label)}</h2>
+              <span class="muted-line">${group.items.length} 项</span>
+            </div>
+            <div class="form-rows">${rows}</div>
+          </div>`;
+        })
+        .join("");
+
+      // 滑块与数字框双向联动：只改显示，不动提交值
+      container.querySelectorAll("input[data-slider]").forEach((range) => {
+        const number = container.querySelector(`#${range.dataset.slider}`);
+        if (!number) return;
+        range.addEventListener("input", () => {
+          number.value = range.value;
+          syncDirty();
+        });
+        number.addEventListener("input", () => {
+          range.value = number.value;
+          syncDirty();
+        });
+      });
+      // 开关右侧的文字跟着勾选状态走
+      container.querySelectorAll('input[type="checkbox"][data-key]').forEach((box) => {
+        box.addEventListener("change", () => {
+          const text = box.parentElement && box.parentElement.querySelector("span");
+          if (text) text.textContent = box.checked ? "已开启" : "已关闭";
+        });
+      });
+    }
+
+    /** 按 schema 里的类型把控件值还原成后端要的类型（后端还会自己校验一遍）。 */
+    function collect() {
+      const values = {};
+      container.querySelectorAll("[data-key]").forEach((node) => {
+        const path = node.dataset.key;
+        const item = state.byPath.get(path) || {};
+        const type = String(item.type || "string");
+        if (type === "bool") {
+          values[path] = Boolean(node.checked);
+          return;
+        }
+        const raw = node.value;
+        if (type === "int") {
+          const number = Number(raw);
+          values[path] = Number.isFinite(number) ? Math.trunc(number) : raw;
+          return;
+        }
+        if (type === "float") {
+          const number = Number(raw);
+          values[path] = Number.isFinite(number) ? number : raw;
+          return;
+        }
+        values[path] = raw;
+      });
+      return values;
+    }
+
+    function syncDirty() {
+      const current = collect();
+      let dirty = 0;
+      for (const [path, value] of Object.entries(current)) {
+        if (String(value) !== String(state.baseline[path] ?? "")) dirty += 1;
+      }
+      el("cfgState").textContent = dirty ? `${dirty} 项未保存` : "没有未保存的改动";
+      el("cfgState").className = dirty ? "badge warn" : "badge";
+    }
+
+    function applySchema(data) {
+      state.schema = Array.isArray(data.schema) ? data.schema : [];
+      render();
+      state.baseline = collect();
+      syncDirty();
+    }
+
+    async function load() {
+      try {
+        const data = await api.get(EP.settings);
+        applySchema(data);
+        el("cfgNote").textContent = "";
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        container.innerHTML = `<div class="card"><div class="hint warn">读不到配置：${escapeHtml(
+          message,
+        )}</div></div>`;
+        el("cfgNote").textContent = `读配置失败：${message}`;
+        el("cfgState").textContent = "";
+        toast(`读不到配置：${message}`, true);
+      }
+    }
+
+    async function save() {
+      if (state.saving) return;
+      state.saving = true;
+      el("cfgSave").disabled = true;
+      el("cfgState").textContent = "保存中…";
+      el("cfgState").className = "badge";
+      try {
+        const data = await api.post(EP.settings, { values: collect() });
+        toast("已保存，并已应用到运行中的审核");
+        applySchema(data);
+        el("cfgState").textContent = "已保存";
+        el("cfgState").className = "badge ok";
+        el("cfgNote").textContent = "保存后立即生效；如果某项提示需要重载，再重载插件。";
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        el("cfgState").textContent = "保存失败";
+        el("cfgState").className = "badge bad";
+        // 后端 message 是给人看的中文原因，直接显示，别吞成「保存失败」
+        el("cfgNote").textContent = `保存失败：${message}`;
+        toast(`保存失败：${message}`, true);
+      } finally {
+        state.saving = false;
+        el("cfgSave").disabled = false;
+      }
+    }
+
+    container.addEventListener("input", (event) => {
+      if (event.target.matches("[data-key]")) syncDirty();
+    });
+    container.addEventListener("change", (event) => {
+      if (event.target.matches("[data-key]")) syncDirty();
+    });
+
+    el("cfgSave").addEventListener("click", save);
+    el("cfgReload").addEventListener("click", load);
+
+    load();
+  },
+};
