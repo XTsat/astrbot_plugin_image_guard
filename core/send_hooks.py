@@ -1,0 +1,197 @@
+"""把出图审核挂到「真正发送」的两个入口上。
+
+AstrBot 没有出图中间件：官方钩子 ``on_decorating_result`` 只覆盖由事件管线产出的回复，
+``event.send``、``context.send_message``（含 LLM 的 send_message_to_user、定时任务、跨会话
+推送）都绕过它。要做到「所有图片都先审核再发」，只能包住这两个入口：
+
+1. :meth:`AstrMessageEvent.send` —— 各平台事件类各自 override，必须逐个包装（含之后才
+   加载的第三方适配器，用 ``on_astrbot_loaded`` / ``on_platform_loaded`` 补扫）；
+2. :meth:`Context.send_message` —— 主动发送的唯一公共入口；aiocqhttp、telegram 这类适配器
+   内部走自己的静态方法，根本不经过 ``send``，只有这里拦得住。
+
+包装只做一件事：先把整条消息链交给 :class:`core.send_guard.ImageSendGuard`，再调用原方法。
+返回值原样透传——上层靠它判断成败。插件重载或卸载时必须还原，否则下次加载会叠第二层包装。
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Iterator
+from typing import Any
+
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent
+from astrbot.api.star import Context
+
+from ..domain.constants import PLUGIN_NAME
+from .send_guard import ImageSendGuard
+
+# 标记「这个方法的原方法是谁」：重载时据此取回未包装的版本，而不是叠一层
+_ORIGIN_ATTR = "_image_guard_orig"
+_WRAPPED_ATTR = "_image_guard_wrapped"
+
+# 活着的接管实例：晚于本插件 import 的适配器类在类创建那一刻就能被补包
+_ACTIVE_HOOKS: list["OutgoingSendHooks"] = []
+# AstrMessageEvent 原本的 __init_subclass__（多数版本没有自定义实现）
+_ORIGINAL_INIT_SUBCLASS: Any = None
+# 类创建钩子是否已挂上（不能拿 _ACTIVE_HOOKS 判断：install 时会先把实例登记进去）
+_SUBCLASS_HOOK_ON = False
+
+
+def _on_subclass_created(cls: type, **kwargs: Any) -> None:
+    """新事件类被定义时补一次包装。
+
+    适配器模块是懒加载的：插件先加载、平台后加载时，``send`` 的 override 在插件安装
+    那一刻还不存在，只靠 ``on_platform_loaded`` 复检会漏掉「没有触发平台加载事件」的
+    第三方适配器。挂在类创建上补包，扫描就不再有时序假设。
+    """
+    if _ORIGINAL_INIT_SUBCLASS is not None:
+        try:
+            _ORIGINAL_INIT_SUBCLASS.__func__(cls, **kwargs)
+        except TypeError:  # 老签名的自定义实现不接受 kwargs
+            _ORIGINAL_INIT_SUBCLASS.__func__(cls)
+    for hooks in tuple(_ACTIVE_HOOKS):
+        try:
+            hooks._wrap_class_send(cls)
+        except Exception as exc:  # 单个类包不上不能影响类创建本身
+            logger.warning(
+                f"[{PLUGIN_NAME}] ⚠️ 补包 {cls.__name__}.send 失败: {exc}"
+            )
+
+
+def _install_subclass_hook() -> None:
+    global _ORIGINAL_INIT_SUBCLASS, _SUBCLASS_HOOK_ON
+    if _SUBCLASS_HOOK_ON:
+        return
+    _ORIGINAL_INIT_SUBCLASS = AstrMessageEvent.__dict__.get("__init_subclass__")
+    AstrMessageEvent.__init_subclass__ = classmethod(_on_subclass_created)
+    _SUBCLASS_HOOK_ON = True
+
+
+def _remove_subclass_hook() -> None:
+    global _ORIGINAL_INIT_SUBCLASS, _SUBCLASS_HOOK_ON
+    if _ACTIVE_HOOKS or not _SUBCLASS_HOOK_ON:
+        return
+    if _ORIGINAL_INIT_SUBCLASS is None:
+        try:
+            del AstrMessageEvent.__init_subclass__
+        except AttributeError:
+            return
+    else:
+        AstrMessageEvent.__init_subclass__ = _ORIGINAL_INIT_SUBCLASS
+    _SUBCLASS_HOOK_ON = False
+
+
+def _iter_event_classes() -> Iterator[type]:
+    """遍历 AstrMessageEvent 及其全部子类（含第三方适配器）。"""
+    stack: list[type] = [AstrMessageEvent]
+    seen: set[type] = set()
+    while stack:
+        cls = stack.pop()
+        if cls in seen:
+            continue
+        seen.add(cls)
+        yield cls
+        try:
+            stack.extend(cls.__subclasses__())
+        except Exception:  # 极端情况下元类被改坏，跳过这一支而不是让整轮接管失败
+            continue
+
+
+class OutgoingSendHooks:
+    """接管/还原发送入口；一个实例对应一次插件加载。"""
+
+    def __init__(self, guard: ImageSendGuard) -> None:
+        self.guard = guard
+        self._wrapped: list[tuple[type, str, Any]] = []
+
+    @property
+    def active(self) -> bool:
+        return bool(self._wrapped)
+
+    @property
+    def wrapped_count(self) -> int:
+        return len(self._wrapped)
+
+    def install(self) -> int:
+        """包装当前可见的全部发送入口，返回本次接管的方法数。"""
+        if self not in _ACTIVE_HOOKS:
+            _ACTIVE_HOOKS.append(self)
+        _install_subclass_hook()
+        count = 0
+        for cls in _iter_event_classes():
+            if self._wrap_class_send(cls):
+                count += 1
+        if self._wrap_context_send():
+            count += 1
+        return count
+
+    def refresh(self) -> int:
+        """补扫后加载的适配器类；已经接管过的跳过，不会叠包装。"""
+        return self.install()
+
+    def uninstall(self) -> None:
+        """还原所有被包装的方法；顺序反过来，先解绑后加载的。"""
+        if self in _ACTIVE_HOOKS:
+            _ACTIVE_HOOKS.remove(self)
+        for cls, attr, original in reversed(self._wrapped):
+            try:
+                setattr(cls, attr, original)
+            except (AttributeError, TypeError) as exc:
+                logger.warning(
+                    f"[{PLUGIN_NAME}] ⚠️ 还原 {cls.__name__}.{attr} 失败: {exc}"
+                )
+        self._wrapped.clear()
+        _remove_subclass_hook()
+
+    def _wrap_class_send(self, cls: type) -> bool:
+        """只包子类自己定义（override）的 ``send``；继承来的由父类那一次包装覆盖。"""
+        own = cls.__dict__.get("send")
+        if own is None or not callable(own) or isinstance(own, (classmethod, staticmethod)):
+            return False
+        if getattr(own, _WRAPPED_ATTR, False):
+            return False  # 已经是本插件包过的（上一轮实例留下的），别叠第二层
+        original = getattr(own, _ORIGIN_ATTR, own)
+        guard = self.guard
+
+        @functools.wraps(original)
+        async def send(self_event: Any, message: Any, *args: Any, **kwargs: Any) -> Any:
+            guarded = await guard.guard_message(message, event=self_event)
+            # 只有「有消息、但图全被拦下」才整条不发；send(None) 这类特殊调用原样透传
+            if guarded is None and message is not None:
+                return None
+            return await original(self_event, guarded, *args, **kwargs)
+
+        setattr(send, _WRAPPED_ATTR, True)
+        setattr(send, _ORIGIN_ATTR, original)
+        cls.send = send
+        self._wrapped.append((cls, "send", original))
+        return True
+
+    def _wrap_context_send(self) -> bool:
+        own = Context.__dict__.get("send_message")
+        if own is None or not callable(own):
+            return False
+        if getattr(own, _WRAPPED_ATTR, False):
+            return False
+        original = getattr(own, _ORIGIN_ATTR, own)
+        guard = self.guard
+
+        @functools.wraps(original)
+        async def send_message(
+            self_ctx: Any, session: Any, message_chain: Any, *args: Any, **kwargs: Any
+        ) -> Any:
+            guarded = await guard.guard_message(message_chain)
+            if guarded is None and message_chain is not None:
+                # 整条消息被拦下：当作已处理，别让调用方误报「找不到平台」
+                return True
+            return await original(self_ctx, session, guarded, *args, **kwargs)
+
+        setattr(send_message, _WRAPPED_ATTR, True)
+        setattr(send_message, _ORIGIN_ATTR, original)
+        Context.send_message = send_message
+        self._wrapped.append((Context, "send_message", original))
+        return True
+
+
+__all__ = ["OutgoingSendHooks"]

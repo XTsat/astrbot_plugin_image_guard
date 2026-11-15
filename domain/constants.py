@@ -1,0 +1,329 @@
+"""常量与默认值。
+
+只放「全局共享、不依赖任何内部模块」的字面量：插件名、审核开关与失败策略的默认值、
+打码参数、权重预设表与检测阈值。配置层（:mod:`domain.config`）从这里取默认值，
+核心层（:mod:`core.nsfw` / :mod:`core.send_guard`）从这里取参数，两边不互相 import。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Final
+
+PLUGIN_NAME: Final = "astrbot_plugin_image_guard"
+PLUGIN_DISPLAY_NAME: Final = "出图审核"
+
+# ---- 出图审核：开关、失败策略、节奏 ----
+
+DEFAULT_SEND_GUARD_ENABLED: Final = False
+# 检测跑不成 / 超时 / 取不到图时怎么办：blur = 整张糊（不需要模型）；drop = 不发这张；pass = 原图放行
+SEND_GUARD_FAIL_MODES: Final = ("blur", "drop", "pass")
+DEFAULT_SEND_GUARD_FAIL_MODE: Final = "blur"
+DEFAULT_SEND_GUARD_MAX_IMAGES: Final = 8
+SEND_GUARD_MAX_IMAGES_LIMIT: Final = 32
+DEFAULT_SEND_GUARD_TIMEOUT: Final = 20
+SEND_GUARD_TIMEOUT_RANGE: Final = (5, 120)
+DEFAULT_SEND_GUARD_NOTICE: Final = False
+# 协议端取图是异步的（有些适配器拿到路径后才上传），产物必须留够时间，不能发完就删
+SEND_GUARD_FILE_TTL: Final = 3600.0
+# 审核结论缓存条数：同一张图在一次会话里常被重发（撤回重发、多会话推送）
+SEND_GUARD_CACHE_SIZE: Final = 128
+# 临时目录清理间隔（秒）
+SEND_GUARD_CLEANUP_INTERVAL: Final = 600.0
+# 「已经审核过」的路径登记表上限，满了整体清空（宁可多审一遍，也不能无限涨）
+SEND_GUARD_TRUSTED_LIMIT: Final = 512
+# 合并转发嵌套上限：正常聊天不会超过两层，设上限防病态数据把递归拖死
+SEND_GUARD_MAX_NODE_DEPTH: Final = 3
+
+# ---- 打码（局部打码与整张打码共用）----
+
+CENSOR_STYLES: Final = ("mosaic", "blur", "bar")
+DEFAULT_CENSOR_STYLE: Final = "mosaic"
+DEFAULT_CENSOR_BLOCK: Final = 14
+DEFAULT_CENSOR_PADDING: Final = 12
+# 检出并集覆盖整图达到该比例就整张打码；0 = 关闭这条兜底
+DEFAULT_FULL_CENSOR_AREA: Final = 0.3
+# 单张图最多糊多少个框：模型在噪声图上可能吐上百个重叠框
+MAX_CENSOR_BOXES: Final = 64
+CENSOR_BLOCK_RANGE: Final = (4, 48)
+CENSOR_PADDING_RANGE: Final = (0, 64)
+
+# ---- 取图 ----
+
+# 一部分图床按 UA 拦裸请求，取图带一个常见浏览器 UA
+IMAGE_DOWNLOAD_UA: Final = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+# 网络取图的体积上限：远端文件不认识、可能被喂一个几百 MB 的下载，先卡一道
+# （本地文件不设上限：那是同一台机器上的正常产物，卡了反而会把大图直接拦掉）
+IMAGE_MAX_BYTES: Final = 32 * 1024 * 1024
+
+# ---- NSFW 权重：预设、上游与下载 ----
+
+# 权重不随插件分发：几十 MB 的二进制不适合进 git，用不用得到也因人而异。
+# 运行时只认 ONNX（依赖 onnxruntime）。
+#
+# 一份预设要说清四件事：用哪个权重文件、给用户看的文案、这份权重的类别按什么顺序排、
+# 从哪几个地址下载。
+# 类别必须跟着预设走：不同上游的类别集合与输出通道顺序都不一样（EraX 是五个写实部位，
+# 二次元模型只有三个），顺序错位就会把部位打错码，所以推理代码里不再写死一份。
+@dataclass(frozen=True, slots=True)
+class NsfwModelPreset:
+    """一份可选权重：文件名、下拉文案、类别顺序与下载源。
+
+    Attributes:
+        filename: 落在 `models/` 下的文件名，也是自动下载的落盘名。
+        summary: 给用户看的文案。
+        labels: 输出通道对应的类别名，顺序必须与权重一致；空表示让检测器去读权重
+            自带的 metadata（都没读到时才退回 ``DEFAULT_NSFW_LABELS``）。
+        task: 权重是纯检测（``detect``）还是实例分割（``segment``）。分割导出在类别
+            分数后面还挂着 mask 系数列，解析时必须少看这几列。
+        sources: 下载地址候选，顺序即降级顺序，支持 ``{filename}`` 占位。
+        family: 模型家族（``erax`` / ``anime`` / ``anime_seg``）。
+        license: 上游声明的许可协议，供用户自行判断。
+        upstream: 上游仓库地址。
+        note: 这一档的短板或适用场景，一句话。
+        approx_bytes: 还没下载时用来预估体积（下载后以实际文件大小为准）。
+    """
+
+    filename: str
+    summary: str
+    labels: tuple[str, ...] = ()
+    task: str = "detect"
+    sources: tuple[str, ...] = ()
+    family: str = ""
+    license: str = ""
+    upstream: str = ""
+    note: str = ""
+    approx_bytes: int = 0
+
+
+NSFW_TASK_DETECT: Final = "detect"
+NSFW_TASK_SEGMENT: Final = "segment"
+# Ultralytics 分割导出在类别分数之后固定挂这么多列 mask 系数（对应 32 个原型 mask）
+NSFW_MASK_COEFFS: Final = 32
+
+# EraX-NSFW-V1.0 的五个类别（训练数据偏真人照片）
+NSFW_ERAX_LABELS: Final = ("anus", "make_love", "nipple", "penis", "vagina")
+# deepghs/anime_censor_detection（HuggingFace，仓库标签 MIT）：纯二次元 / 同人图训练。
+# 短板要认：它没有 anus、也没有 make_love 这类整体场景，性交画面与后穴会漏检。
+NSFW_ANIME_LABELS: Final = ("nipple_f", "penis", "pussy")
+# 01miku/anime-nsfw-segm-yolo26：二次元数据训的 YOLO26-seg 权重，类别比 EraX 多两档人脸。
+NSFW_ANIME_SEG_LABELS: Final = (
+    "anus",
+    "nipple",
+    "penis",
+    "vagina",
+    "female face",
+    "male face",
+    "pubic hair",
+)
+# 类别顺序完全没线索时的兜底（老权重没有 metadata，硬猜只会猜错，所以按 EraX 走）
+DEFAULT_NSFW_LABELS: Final = NSFW_ERAX_LABELS
+
+# 权重发布用的独立 tag：和插件版本解耦，换权重不用动插件版本号
+NSFW_ONNX_RELEASE_TAG: Final = "weights-erax-onnx-v1"
+NSFW_ONNX_RELEASE_URL: Final = (
+    "https://github.com/XTsat/astrbot_plugin_comic_parser/releases/download/"
+    + NSFW_ONNX_RELEASE_TAG
+    + "/{filename}"
+)
+# GitHub 直连不通或太慢时的兜底加速代理（第三方公共服务，只做公开权重的中转）。
+# 顺序即降级顺序；{url} 会被替换成完整的 GitHub 下载地址。
+NSFW_MIRROR_SOURCES: Final = (
+    "https://ghfast.top/{url}",
+    "https://gh-proxy.com/{url}",
+)
+# EraX 的下载源：Release 直连 → 两个加速镜像。展开后与预设的 sources 同一格式。
+NSFW_ERAX_SOURCES: Final = (
+    NSFW_ONNX_RELEASE_URL,
+    *(mirror.format(url=NSFW_ONNX_RELEASE_URL) for mirror in NSFW_MIRROR_SOURCES),
+)
+
+
+def _hf_sources(repo: str, path: str) -> tuple[str, str]:
+    """HuggingFace 上一份权重的（镜像, 源站）直链。
+
+    这里**不能**用 ``{filename}`` 占位：上游路径是 ``censor_detect_v1.0_n/model.onnx``
+    这种「子目录 + model.onnx」形状，与本地落盘名完全不同，拿本地名去拼只会拿到 404。
+    """
+    return (
+        f"https://hf-mirror.com/{repo}/resolve/main/{path}",
+        f"https://huggingface.co/{repo}/resolve/main/{path}",
+    )
+
+
+_ERAX_META: Final = {
+    "family": "erax",
+    "license": "Apache-2.0（上游 EraX-NSFW-V1.0；ONNX 由漫画下载器插件导出）",
+    "upstream": "https://huggingface.co/erax-ai/EraX-NSFW-V1.0",
+    "note": "写实照片向：覆盖 anus / make_love 等场景，二次元图上召回偏低",
+}
+_ANIME_META: Final = {
+    "family": "anime",
+    "license": "MIT（上游仓库标注）",
+    "upstream": "https://huggingface.co/deepghs/anime_censor_detection",
+    "note": "纯二次元 / 同人图训练，召回高、体积小；没有 make_love 这类场景类别",
+}
+_ANIME_SEG_META: Final = {
+    "family": "anime_seg",
+    "license": "MIT（上游仓库标注；权重内部另注 Ultralytics AGPL-3.0）",
+    "upstream": "https://huggingface.co/01miku/anime-nsfw-segm-yolo26",
+    "note": "二次元分割：框最贴边，带 anus / vagina；人脸类别不会被打码",
+}
+
+
+def _erax_preset(filename: str, summary: str, approx_bytes: int) -> NsfwModelPreset:
+    """EraX 六档共用的预设构造：类别、下载源与上游元数据只有一套。"""
+    return NsfwModelPreset(
+        filename=filename,
+        summary=summary,
+        labels=NSFW_ERAX_LABELS,
+        sources=NSFW_ERAX_SOURCES,
+        approx_bytes=approx_bytes,
+        **_ERAX_META,
+    )
+
+
+_ANIME_REPO: Final = "deepghs/anime_censor_detection"
+
+
+def _anime_preset(
+    filename: str, summary: str, approx_bytes: int, upstream_path: str
+) -> NsfwModelPreset:
+    """二次元检测档：本地文件名与上游路径分开给。"""
+    return NsfwModelPreset(
+        filename=filename,
+        summary=summary,
+        labels=NSFW_ANIME_LABELS,
+        sources=_hf_sources(_ANIME_REPO, upstream_path),
+        approx_bytes=approx_bytes,
+        **_ANIME_META,
+    )
+
+
+_ANIME_SEG_REPO: Final = "01miku/anime-nsfw-segm-yolo26"
+
+
+def _anime_seg_preset(
+    filename: str, summary: str, approx_bytes: int, upstream_path: str
+) -> NsfwModelPreset:
+    """二次元分割档：本地文件名与上游路径分开给。"""
+    return NsfwModelPreset(
+        filename=filename,
+        summary=summary,
+        labels=NSFW_ANIME_SEG_LABELS,
+        task=NSFW_TASK_SEGMENT,
+        sources=_hf_sources(_ANIME_SEG_REPO, upstream_path),
+        approx_bytes=approx_bytes,
+        **_ANIME_SEG_META,
+    )
+
+
+NSFW_MODEL_PRESETS: Final[dict[str, NsfwModelPreset]] = {
+    "m_fp32": _erax_preset(
+        "erax_nsfw_yolo11m.onnx", "medium · fp32 完整精度（约 77MB，最准最慢）", 80_651_274
+    ),
+    "m_int8": _erax_preset(
+        "erax_nsfw_yolo11m_int8.onnx", "medium · int8 量化（约 20MB）", 20_971_520
+    ),
+    "s_fp32": _erax_preset(
+        "erax_nsfw_yolo11s.onnx", "small · fp32 完整精度（约 36MB）", 37_748_736
+    ),
+    "s_int8": _erax_preset(
+        "erax_nsfw_yolo11s_int8.onnx", "small · int8 量化（约 10MB）", 10_485_760
+    ),
+    "n_fp32": _erax_preset(
+        "erax_nsfw_yolo11n.onnx", "nano · fp32 完整精度（约 10MB，最省）", 10_485_760
+    ),
+    "n_int8": _erax_preset(
+        "erax_nsfw_yolo11n_int8.onnx", "nano · int8 量化（约 3MB）", 3_145_728
+    ),
+    # 二次元图用这两档：召回比写实模型高得多，而且小得多、快得多
+    "anime_n": _anime_preset(
+        "anime_censor_v1.0_n.onnx",
+        "二次元 · nano（约 12MB，默认推荐）",
+        12_104_146,
+        "censor_detect_v1.0_n/model.onnx",
+    ),
+    "anime_s": _anime_preset(
+        "anime_censor_v1.0_s.onnx",
+        "二次元 · small（约 45MB）",
+        44_586_353,
+        "censor_detect_v1.0_s/model.onnx",
+    ),
+    # 二次元分割档：原生输入 640 / 1280，带的是 7 类（含人脸，人脸不打码）
+    "anime_seg_n": _anime_seg_preset(
+        "anime_seg_nano_x640.onnx",
+        "二次元分割 · nano（原生 640 输入，约 6MB，最快）",
+        5_902_685,
+        "nsfw-anime-nano-x640.onnx",
+    ),
+    "anime_seg_m": _anime_seg_preset(
+        "anime_seg_medium_x1280.onnx",
+        "二次元分割 · medium（原生 1280 输入，约 48MB，更准更慢）",
+        47_600_269,
+        "nsfw-anime-medium-x1280.onnx",
+    ),
+}
+DEFAULT_NSFW_MODEL_PRESET: Final = "anime_n"
+NSFW_MODEL_PRESET_KEYS: Final = tuple(NSFW_MODEL_PRESETS)
+
+# 小于这个体积基本可以断定下到的是错误页而不是权重
+NSFW_MIN_MODEL_BYTES: Final = 1024 * 1024
+# 单个源的总时长上限与「卡住」判定：国内直连 GitHub 常出现连得上但只有几 KB/s 的情况，
+# 所以用「多久没收到数据」判死（sock_read），而不是一刀切总时长。
+NSFW_MODEL_DOWNLOAD_TIMEOUT: Final = 1800.0
+NSFW_DOWNLOAD_CONNECT_TIMEOUT: Final = 20.0
+NSFW_DOWNLOAD_READ_TIMEOUT: Final = 45.0
+
+# 类别就是纯部位名，其它导出版本可能带前缀，因此用子串匹配
+NSFW_BOX_KEYWORDS: Final = ("make_love", "penis", "vagina", "anus", "nipple", "pussy")
+# 命中这些的类别一律不打码：二次元分割档会给出「female face / male face」这类高分类，
+# 把脸糊掉既没必要也会顺带糊掉周围的部位；pubic hair 的框常覆盖整片胯部。
+NSFW_IGNORED_KEYWORDS: Final = ("face", "pubic hair")
+
+# 实测：露骨画面的置信度常见 0.02-0.2，漫画页里强信号能到 0.5-0.8；
+# 0.03 比 0.05 多捞到约 15% 的图，再低就只剩噪声了。
+DEFAULT_NSFW_THRESHOLD: Final = 0.03
+NSFW_THRESHOLD_RANGE: Final = (0.01, 0.3)
+
+# 推理输入尺寸：默认 640 时模型常在露骨图上吐一个「覆盖整幅」的粗框，
+# 960 下变成几处正常的小框（整张糊 → 局部糊）。1280 反而掉召回。
+DEFAULT_NSFW_IMGSZ: Final = 960
+NSFW_IMGSZ_RANGE: Final = (320, 1600)
+
+# 权重默认自动下载：打开审核时缺权重就补，装不起来才按失败策略处理
+DEFAULT_NSFW_AUTO_DOWNLOAD: Final = True
+
+# ---- 运行时就绪状态 ----
+
+# 检测运行时（onnxruntime）与权重都就绪前，审核按失败策略兜底；状态命令据此提示用户
+RUNTIME_STATE_PENDING: Final = "pending"
+RUNTIME_STATE_READY: Final = "ready"
+RUNTIME_STATE_FAILED: Final = "failed"
+
+__all__ = [
+    "CENSOR_STYLES",
+    "DEFAULT_CENSOR_BLOCK",
+    "DEFAULT_CENSOR_PADDING",
+    "DEFAULT_CENSOR_STYLE",
+    "DEFAULT_FULL_CENSOR_AREA",
+    "DEFAULT_NSFW_AUTO_DOWNLOAD",
+    "DEFAULT_NSFW_IMGSZ",
+    "DEFAULT_NSFW_LABELS",
+    "DEFAULT_NSFW_MODEL_PRESET",
+    "DEFAULT_NSFW_THRESHOLD",
+    "DEFAULT_SEND_GUARD_ENABLED",
+    "DEFAULT_SEND_GUARD_FAIL_MODE",
+    "DEFAULT_SEND_GUARD_MAX_IMAGES",
+    "DEFAULT_SEND_GUARD_NOTICE",
+    "DEFAULT_SEND_GUARD_TIMEOUT",
+    "IMAGE_MAX_BYTES",
+    "NSFW_MODEL_PRESETS",
+    "NsfwModelPreset",
+    "PLUGIN_DISPLAY_NAME",
+    "PLUGIN_NAME",
+    "SEND_GUARD_FAIL_MODES",
+]
