@@ -22,7 +22,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from astrbot.api import logger
@@ -50,6 +50,9 @@ from ..domain.constants import (
     SEND_GUARD_TRUSTED_LIMIT,
 )
 from .nsfw import Detector, censor_cover, censor_full_image
+
+if TYPE_CHECKING:
+    from ..domain.config import Settings
 
 # 常见图片格式的魔数 → 落盘后缀。审核产物用原图后缀命名，协议端才会按图片处理。
 _SUFFIX_BY_MAGIC = (
@@ -200,6 +203,35 @@ class ImageSendGuard:
         """运行时依赖或权重刚就绪时换上新检测器（旧的是「不可用」占位器）。"""
         self._detector = detector
         self._fail_logged = False
+
+    def apply_settings(self, settings: Settings) -> None:
+        """把新的配置快照热套到这个实例上（面板「设置」页保存后不必重载插件）。
+
+        只替换参数，不动缓存、信任表与统计：同一批图的审核结论不会因为改了个样式就重跑，
+        但下一次处理用的确实是新参数。
+
+        Args:
+            settings: 已经过 :meth:`Settings.from_config` 收敛的配置快照。
+        """
+        self._enabled = bool(settings.enable)
+        self._fail_mode = (
+            settings.fail_mode
+            if settings.fail_mode in SEND_GUARD_FAIL_MODES
+            else DEFAULT_SEND_GUARD_FAIL_MODE
+        )
+        self._max_images = max(0, int(settings.max_images))
+        self._timeout = max(1, int(settings.timeout))
+        self._notice = bool(settings.notice)
+        self._style = settings.censor_style
+        self._block = int(settings.censor_block)
+        self._padding = int(settings.censor_padding)
+        self._full_area = float(settings.censor_full_area)
+        # 配置换过一轮，下次失败要重新提示一遍
+        self._fail_logged = False
+        logger.info(
+            f"[{PLUGIN_NAME}] 配置热更新：{'开' if self._enabled else '关'}｜"
+            f"失败策略 {self._fail_mode}｜样式 {self._style}"
+        )
 
     def mark_trusted(self, path: Path | str | None) -> None:
         """登记「这张图已经有审核结论」，别的地方（其它插件）已知处理过时调用。"""

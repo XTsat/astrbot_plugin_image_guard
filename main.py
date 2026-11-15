@@ -8,25 +8,36 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+import inspect
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
+from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.star import Context, Star, StarTools, register
 
+try:  # 插件视图 Web API 是可选能力：老版本 AstrBot 没有这个模块时只跳过面板
+    from astrbot.api import web as plugin_web
+except ImportError:  # pragma: no cover - 只在老版本 AstrBot 上走到
+    plugin_web = None
+
 from .core.nsfw import ModelWeights, create_detector, ensure_onnxruntime, onnxruntime_installed
+from .core.panel import PanelService
 from .core.send_guard import ImageSendGuard
 from .core.send_hooks import OutgoingSendHooks
 from .domain.config import Settings
 from .domain.constants import (
     NSFW_MODEL_PRESETS,
+    PANEL_MAX_UPLOAD_BYTES,
+    PANEL_MODEL_UPLOAD_MAX_BYTES,
     PLUGIN_DISPLAY_NAME,
     PLUGIN_NAME,
     RUNTIME_STATE_FAILED,
     RUNTIME_STATE_PENDING,
     RUNTIME_STATE_READY,
 )
+from .domain.errors import PanelError
 
 PLUGIN_AUTHOR = "XTsat"
 PLUGIN_DESC = "让机器人发出的每一张图片都先过本地 NSFW 检测，只糊检出部位再发；检测不可用时不静默放行"
@@ -67,6 +78,23 @@ class ImageGuardPlugin(Star):
         self.runtime_state = RUNTIME_STATE_PENDING if self.settings.enable else RUNTIME_STATE_FAILED
         self.model_path: Path | None = None
         self._prepare_task: asyncio.Task[None] | None = None
+        # 插件视图 views/panel：复用同一套检测器与打码实现，参数由页面自带；与审核开关无关
+        self.panel = PanelService(
+            self.temp_root,
+            self.models_dir,
+            weights=self.model_weights,
+            guard=self.send_guard,
+            hooks=self.send_hooks,
+            settings_getter=lambda: self.settings,
+            settings_saver=self._apply_settings,
+            detector_factory=self._panel_detector_factory,
+            plugin_meta={
+                "name": PLUGIN_NAME,
+                "display_name": PLUGIN_DISPLAY_NAME,
+                "version": PLUGIN_VERSION,
+            },
+            config_getter=lambda: self.config,
+        )
 
     def _build_detector(self):
         return create_detector(
@@ -76,7 +104,10 @@ class ImageGuardPlugin(Star):
         )
 
     async def initialize(self) -> None:
-        """插件加载：先接管发送链路（没权重也照样接管），再后台准备检测运行时。"""
+        """插件加载：先注册插件面板接口（与审核开关无关），再接管发送链路并准备运行时。"""
+        # 面板是测试工具：审核关着也要能用，所以注册不能挂在 enable 判断后面
+        self._register_panel_apis()
+
         if not self.settings.enable:
             logger.info(
                 f"[{PLUGIN_NAME}] 出图审核默认关闭；在插件配置里打开「出图审核」后重载即可生效"
@@ -87,11 +118,15 @@ class ImageGuardPlugin(Star):
         self._prepare_task = asyncio.create_task(self._prepare_runtime())
 
     async def terminate(self) -> None:
-        """卸载/重载必须还原发送入口，否则旧包装一直引用旧实例，重新加载会叠第二层。"""
+        """卸载/重载必须还原发送入口，否则旧包装一直引用旧实例，重新加载会叠第二层。
+
+        面板的暂存与在跑的权重下载也一并收掉：它们只服务于这次加载。
+        """
         task = self._prepare_task
         self._prepare_task = None
         if task is not None and not task.done():
             task.cancel()
+        self.panel.close()
         self.send_hooks.uninstall()
         logger.info(f"[{PLUGIN_NAME}] 已还原发送入口，出图审核停止")
 
@@ -174,6 +209,387 @@ class ImageGuardPlugin(Star):
         except Exception as exc:
             self.runtime_state = RUNTIME_STATE_FAILED
             logger.error(f"[{PLUGIN_NAME}] ❌ 准备检测运行时失败: {exc}")
+
+    # ---- 插件面板（views/panel）----
+
+    def _panel_detector_factory(self, preset: str, threshold: float, imgsz: int):
+        """面板每次评分都新构造一个检测器：页面才能在同一张图上切档位/阈值/输入尺寸。
+
+        ``auto_download=False``：测试页不该在背后替用户下几十 MB 权重，缺权重就照实回
+        ``failed=true``，让用户去「模型」页自己决定。
+        """
+        return create_detector(
+            ModelWeights(self.models_dir, preset=preset, auto_download=False),
+            threshold=threshold,
+            imgsz=imgsz,
+        )
+
+    def _apply_settings(self, values: dict[str, Any]) -> dict[str, Any]:
+        """面板「设置」页的落盘 + 热应用：写配置 → save_config → 重建快照 → 换发送入口。
+
+        Returns:
+            dict: ``{"reloaded": bool, "message": str}``，页面据此提示「要不要等后台准备」。
+        """
+        previous = self.settings
+        for path, value in dict(values or {}).items():
+            parts = [part for part in str(path).split(".") if part]
+            if not parts:
+                continue
+            node: Any = self.config
+            for part in parts[:-1]:
+                child = node.get(part) if isinstance(node, dict) else None
+                if not isinstance(child, dict):  # 老配置可能还没有这个分组
+                    child = {}
+                    node[part] = child
+                node = child
+            node[parts[-1]] = value
+
+        save = getattr(self.config, "save_config", None)
+        if callable(save):
+            try:
+                save()
+            except Exception as exc:
+                logger.warning(f"[{PLUGIN_NAME}] 保存插件配置失败: {exc}")
+
+        self.settings = Settings.from_config(self.config)
+        # 先换审核参数：即使后面重建检测器失败，样式/开关这些也已经生效
+        self.send_guard.apply_settings(self.settings)
+
+        model_changed = (
+            self.settings.model_preset,
+            self.settings.model_threshold,
+            self.settings.model_imgsz,
+            self.settings.model_auto_download,
+        ) != (
+            previous.model_preset,
+            previous.model_threshold,
+            previous.model_imgsz,
+            previous.model_auto_download,
+        )
+
+        if self.settings.enable:
+            self._install_hooks()
+        else:
+            self.send_hooks.uninstall()
+            logger.info(f"[{PLUGIN_NAME}] 面板关闭了出图审核，已还原发送入口")
+
+        # 档位/阈值/输入尺寸变了，旧检测器带的还是老参数，必须重建
+        if model_changed:
+            self.model_weights = ModelWeights(
+                self.models_dir,
+                preset=self.settings.model_preset,
+                auto_download=self.settings.model_auto_download,
+            )
+            self.detector = self._build_detector()
+            self.send_guard.set_detector(self.detector)
+
+        reloaded = False
+        needs_prepare = self.settings.enable and (
+            model_changed or self._prepare_task is None or self._prepare_task.done()
+        )
+        if needs_prepare:
+            # 换了档位就该丢掉上一轮还在跑的准备任务，否则它会把旧权重的结论写回状态
+            stale = self._prepare_task
+            if stale is not None and not stale.done():
+                stale.cancel()
+            self.runtime_state = RUNTIME_STATE_PENDING
+            self._prepare_task = asyncio.create_task(self._prepare_runtime())
+            reloaded = True
+
+        if not self.settings.enable:
+            message = "已保存并生效：出图审核已关闭，发送入口已还原"
+        elif model_changed:
+            message = "已保存：模型档位/阈值/输入尺寸变了，正在后台重建检测器"
+        else:
+            message = "已保存并热应用：审核参数已按新配置生效"
+        logger.info(f"[{PLUGIN_NAME}] 面板保存配置：{message}")
+        return {"reloaded": reloaded, "message": message}
+
+    def _register_panel_apis(self) -> None:
+        """注册 views/panel 需要的接口；老版本 AstrBot 没有这套能力时只跳过面板。"""
+        if plugin_web is None:
+            logger.info(f"[{PLUGIN_NAME}] 当前 AstrBot 没有 astrbot.api.web，插件面板不可用")
+            return
+        register_api = getattr(self.context, "register_web_api", None)
+        if not callable(register_api):
+            logger.info(f"[{PLUGIN_NAME}] 当前 AstrBot 不支持插件视图 Web API，插件面板不可用")
+            return
+
+        routes: list[tuple[str, Callable[[], Any], list[str], str]] = [
+            (
+                f"/{PLUGIN_NAME}/panel/describe",
+                self.api_panel_describe,
+                ["GET"],
+                "插件面板：首屏元信息（运行时、档位、打码默认值与上限）",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/upload",
+                self.api_panel_upload,
+                ["POST"],
+                "插件面板：上传一张待测图片",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/score",
+                self.api_panel_score,
+                ["POST"],
+                "插件面板：按档位/阈值/输入尺寸给图打分",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/censor",
+                self.api_panel_censor,
+                ["POST"],
+                "插件面板：按框打码并返回 data URL 预览",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/download",
+                self.api_panel_download,
+                ["GET"],
+                "插件面板：下载最近一次打码产物",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/images/delete",
+                self.api_panel_image_delete,
+                ["POST"],
+                "插件面板：释放一张暂存图片",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models",
+                self.api_panel_models,
+                ["GET"],
+                "插件面板：权重档位清单与下载进度",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models/download",
+                self.api_panel_model_download,
+                ["POST"],
+                "插件面板：后台下载指定档位的权重",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models/status",
+                self.api_panel_model_status,
+                ["GET"],
+                "插件面板：权重下载进度与安装情况",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models/upload",
+                self.api_panel_model_upload,
+                ["POST"],
+                "插件面板：手动上传 .onnx 权重（先暂存）",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models/install",
+                self.api_panel_model_install,
+                ["POST"],
+                "插件面板：把上传的权重装成指定档位",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/models/delete",
+                self.api_panel_model_delete,
+                ["POST"],
+                "插件面板：删除指定档位已安装的权重",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/status",
+                self.api_panel_status,
+                ["GET"],
+                "插件面板：运行时、审核、模型与暂存状态",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/settings",
+                self.api_panel_settings,
+                ["GET", "POST"],
+                "插件面板：读取 / 保存插件配置（保存后热应用）",
+            ),
+        ]
+        registered = 0
+        for route, handler, methods, desc in routes:
+            try:
+                register_api(route, handler, methods, desc)
+                registered += 1
+            except Exception as exc:  # 单个路由注册失败不该拖垮插件加载
+                logger.warning(f"[{PLUGIN_NAME}] 注册面板接口 {route} 失败: {exc}")
+        logger.info(f"[{PLUGIN_NAME}] 已注册 {registered}/{len(routes)} 个插件面板接口")
+
+    # ---- 插件面板：接口层 ----
+
+    async def _panel_guard(self, action: Callable[[], Any], *, status: int = 400) -> Any:
+        """统一的响应收口：PanelError → 4xx，未预期异常记日志后 500，细节不进响应体。"""
+        if plugin_web is None:
+            logger.error(f"[{PLUGIN_NAME}] 插件面板接口被调用，但当前 AstrBot 没有 web 能力")
+            return {"status": "error", "message": "当前 AstrBot 不支持插件面板"}
+        try:
+            result = action()
+            if inspect.isawaitable(result):
+                result = await result
+        except PanelError as exc:
+            return plugin_web.error_response(str(exc), status_code=status)
+        except Exception as exc:
+            logger.exception(f"[{PLUGIN_NAME}] 插件面板接口异常: {exc}")
+            return plugin_web.error_response("面板操作失败，详情看 AstrBot 日志", status_code=500)
+        return plugin_web.json_response({"status": "ok", "data": result})
+
+    async def _panel_payload(self) -> dict[str, Any]:
+        """读 JSON 请求体；不是对象就按 400 处理（入参一律不可信）。"""
+        if plugin_web is None:
+            raise PanelError("当前 AstrBot 不支持插件面板")
+        payload = await plugin_web.request.json(default={})
+        if not isinstance(payload, dict):
+            raise PanelError("请求体必须是 JSON 对象")
+        return payload
+
+    async def api_panel_describe(self) -> Any:
+        """首屏：能选哪些档位、各项默认值是多少、有哪些上限。"""
+        return await self._panel_guard(self.panel.describe)
+
+    async def api_panel_upload(self) -> Any:
+        """收一张图进暂存表，返回 id 与原始尺寸（体积自己卡：扩展路由没有统一上限）。"""
+
+        async def run() -> dict[str, Any]:
+            files = await plugin_web.request.files()
+            upload = files.get("file")
+            if upload is None:
+                raise PanelError("没有收到图片（表单字段名固定为 file）")
+            raw = await upload.read(PANEL_MAX_UPLOAD_BYTES + 1)
+            # 落盘 + 读尺寸都要解整张图，丢线程里，别卡事件循环
+            image = await asyncio.to_thread(
+                self.panel.add_image, raw, Path(upload.filename or "").suffix.lower()
+            )
+            return {
+                "image_id": image.id,
+                "width": image.width,
+                "height": image.height,
+                "bytes": image.size,
+            }
+
+        return await self._panel_guard(run)
+
+    async def api_panel_score(self) -> Any:
+        """按页面给的档位/阈值/输入尺寸评分（检测跑不起来时回 failed 而不是 500）。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await self.panel.score(
+                payload.get("image_id"),
+                preset=payload.get("preset"),
+                threshold=payload.get("threshold"),
+                imgsz=payload.get("imgsz"),
+            )
+
+        return await self._panel_guard(run)
+
+    async def api_panel_censor(self) -> Any:
+        """按页面给的框与样式打码，返回可直接塞进 <img src> 的 data URL。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await self.panel.censor(
+                payload.get("image_id"),
+                boxes=payload.get("boxes"),
+                style=payload.get("style"),
+                block=payload.get("block"),
+                padding=payload.get("padding"),
+                full_area=payload.get("full_area"),
+            )
+
+        return await self._panel_guard(run)
+
+    async def api_panel_download(self) -> Any:
+        """把该图最近一次打码产物当文件发出去（页面走 bridge.download）。"""
+        if plugin_web is None:
+            return {"status": "error", "message": "当前 AstrBot 不支持插件面板"}
+        image_id = str(plugin_web.request.query.get("image_id") or "")
+        try:
+            path, filename = await asyncio.to_thread(self.panel.download_path, image_id)
+        except PanelError as exc:
+            return plugin_web.error_response(str(exc), status_code=404)
+        except Exception as exc:
+            logger.exception(f"[{PLUGIN_NAME}] 面板下载产物异常: {exc}")
+            return plugin_web.error_response("下载失败，详情看 AstrBot 日志", status_code=500)
+        content_type = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+        return plugin_web.file_response(path, filename=filename, content_type=content_type)
+
+    async def api_panel_image_delete(self) -> Any:
+        """页面删掉一张图时，把后端暂存的那份也释放掉（本来就不在也不算错）。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            removed = await asyncio.to_thread(self.panel.remove_image, payload.get("image_id"))
+            return {"removed": bool(removed)}
+
+        return await self._panel_guard(run)
+
+    async def api_panel_models(self) -> Any:
+        """「模型」页清单：全部档位 + 安装状态 + 下载进度。"""
+        return await self._panel_guard(self.panel.models)
+
+    async def api_panel_model_download(self) -> Any:
+        """下载页面选中的档位；下载在后台跑，进度靠 models/status 轮询。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await self.panel.download_model(payload.get("preset"))
+
+        return await self._panel_guard(run)
+
+    async def api_panel_model_status(self) -> Any:
+        """当前下载进度 + 各档位安装情况。"""
+        return await self._panel_guard(self.panel.model_status)
+
+    async def api_panel_model_upload(self) -> Any:
+        """收一个手动上传的 .onnx：先暂存，再由页面挑档位安装。"""
+
+        async def run() -> dict[str, Any]:
+            files = await plugin_web.request.files()
+            upload = files.get("file")
+            if upload is None:
+                raise PanelError("没有收到权重文件（表单字段名固定为 file）")
+            raw = await upload.read(PANEL_MODEL_UPLOAD_MAX_BYTES + 1)
+            return await asyncio.to_thread(
+                self.panel.stash_uploaded_model, raw, upload.filename or ""
+            )
+
+        return await self._panel_guard(run)
+
+    async def api_panel_model_install(self) -> Any:
+        """把暂存的上传权重装成某个档位。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await asyncio.to_thread(
+                self.panel.install_uploaded_model,
+                payload.get("upload_id"),
+                payload.get("preset"),
+            )
+
+        return await self._panel_guard(run)
+
+    async def api_panel_model_delete(self) -> Any:
+        """删掉某个档位已安装的权重（删当前档位也允许，页面会显示未安装）。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await asyncio.to_thread(self.panel.delete_model, payload.get("preset"))
+
+        return await self._panel_guard(run)
+
+    async def api_panel_status(self) -> Any:
+        """「状态」页的全景快照。"""
+        return await self._panel_guard(self.panel.status)
+
+    async def api_panel_settings(self) -> Any:
+        """「设置」页：GET 读表单，POST 落盘并热应用。
+
+        POST 必须留在事件循环里跑：写配置后的热应用要 ``asyncio.create_task`` 重建运行时，
+        扔线程里会没有事件循环可用。
+        """
+
+        async def run() -> dict[str, Any]:
+            if plugin_web.request.method.upper() == "POST":
+                payload = await self._panel_payload()
+                return self.panel.save_settings(payload.get("values"))
+            return self.panel.settings()
+
+        return await self._panel_guard(run)
 
     # ---- 命令 ----
 

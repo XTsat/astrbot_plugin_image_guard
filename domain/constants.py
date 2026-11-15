@@ -304,7 +304,22 @@ RUNTIME_STATE_PENDING: Final = "pending"
 RUNTIME_STATE_READY: Final = "ready"
 RUNTIME_STATE_FAILED: Final = "failed"
 
+# ---- 插件面板（views/panel）----
+
+PANEL_MAX_UPLOAD_BYTES: Final = 16 * 1024 * 1024      # 单张上传上限
+PANEL_MODEL_UPLOAD_MAX_BYTES: Final = 256 * 1024 * 1024  # 手动上传权重上限
+PANEL_MAX_IMAGES: Final = 24                          # 暂存表最多几张图
+PANEL_IMGSZ_CHOICES: Final = (640, 960, 1280)
+PANEL_TEMP_TTL: Final = 3600.0                        # 暂存产物保留时长
+PANEL_MAX_CENSORED_PER_IMAGE: Final = 4               # 每张图最多留几份打码产物
+PANEL_PREVIEW_MAX_BYTES: Final = 4 * 1024 * 1024      # data URL 超过它就退 JPEG 85
+CENSOR_STYLE_LABELS: Final = (("mosaic", "马赛克"), ("blur", "高斯模糊"), ("bar", "黑条"))
+SEND_GUARD_FAIL_MODE_LABELS: Final = (("blur", "整张糊"), ("drop", "不发这张"), ("pass", "原图放行"))
+
 __all__ = [
+    "CENSOR_BLOCK_RANGE",
+    "CENSOR_PADDING_RANGE",
+    "CENSOR_STYLE_LABELS",
     "CENSOR_STYLES",
     "DEFAULT_CENSOR_BLOCK",
     "DEFAULT_CENSOR_PADDING",
@@ -321,9 +336,22 @@ __all__ = [
     "DEFAULT_SEND_GUARD_NOTICE",
     "DEFAULT_SEND_GUARD_TIMEOUT",
     "IMAGE_MAX_BYTES",
+    "MAX_CENSOR_BOXES",
+    "NSFW_IMGSZ_RANGE",
+    "NSFW_MIN_MODEL_BYTES",
     "NSFW_MODEL_PRESETS",
+    "NSFW_MODEL_PRESET_KEYS",
+    "NSFW_THRESHOLD_RANGE",
     "NsfwModelPreset",
+    "PANEL_IMGSZ_CHOICES",
+    "PANEL_MAX_CENSORED_PER_IMAGE",
+    "PANEL_MAX_IMAGES",
+    "PANEL_MAX_UPLOAD_BYTES",
+    "PANEL_MODEL_UPLOAD_MAX_BYTES",
+    "PANEL_PREVIEW_MAX_BYTES",
+    "PANEL_TEMP_TTL",
     "PLUGIN_DISPLAY_NAME",
     "PLUGIN_NAME",
+    "SEND_GUARD_FAIL_MODE_LABELS",
     "SEND_GUARD_FAIL_MODES",
 ]
