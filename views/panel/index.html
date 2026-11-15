@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>出图审核面板</title>
+<link rel="stylesheet" href="view.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+    <div class="topbar">
+      <h1 id="panelTitle">出图审核面板</h1>
+      <span class="badge" id="rtBadge">检查中…</span>
+      <span class="spacer"></span>
+      <span class="badge" id="pluginBadge"></span>
+    </div>
+    <nav class="tabs" id="tabs"></nav>
+    </div>
+  </header>
+
+  <main id="panes">
+    <!-- 打码测试页（默认首页）：拖 / 粘贴 / 选图 → 本地检测 → 只糊检出部位；逻辑在 tabs/test.js -->
+    <section class="pane" data-tab="test">
+      <div class="studio">
+        <!-- 全局参数：只放「跟单张图无关」的三项，改了就对当前这张重算分 -->
+        <div class="studio-bar">
+          <div class="field grow">
+            <label for="preset">模型</label>
+            <select id="preset"></select>
+            <span id="modelHint" class="hint-inline"></span>
+          </div>
+          <div class="field">
+            <label for="threshold">置信度阈值</label>
+            <input type="range" id="threshold" min="0.01" max="0.3" step="0.01" />
+            <input type="number" id="thresholdNum" min="0.01" max="0.3" step="0.005" />
+          </div>
+          <div class="field">
+            <label for="imgsz">输入尺寸</label>
+            <select id="imgsz"></select>
+          </div>
+          <span class="spacer"></span>
+          <span class="badge" id="summaryBadge"></span>
+        </div>
+
+        <!-- 左栏：把图弄进来 + 已经进来的素材 -->
+        <aside class="rail-left">
+          <div class="drop" id="drop"><b>点击 / 拖入 / 粘贴图片</b>支持多张，选完自动跑一次检测</div>
+          <input type="file" id="file" accept="image/*" multiple hidden />
+          <div class="rail-head">
+            <span class="count" id="thumbCount">还没有图片</span>
+            <span class="row-actions">
+              <button id="btnClear" class="ghost">清空</button>
+            </span>
+          </div>
+          <div class="list">
+            <ul class="thumbs" id="thumbs"></ul>
+          </div>
+        </aside>
+
+        <!-- 中栏：画布。原图 / 打码图切换 + 检出框叠加 -->
+        <section class="canvas">
+          <div class="stage-head">
+            <span id="fileName" class="title">未选择图片</span>
+            <span id="fileDims" class="muted mono"></span>
+            <span class="spacer"></span>
+            <div class="seg" id="viewSeg">
+              <button type="button" data-view="censor" class="on">打码图</button>
+              <button type="button" data-view="orig">原图</button>
+            </div>
+          </div>
+
+          <div class="viewer-wrap">
+            <button id="btnPeek" class="ghost peek" title="按住的期间显示原图">按住看原图</button>
+            <div class="empty" id="placeholder">
+              <b>点这里选图片</b>
+              也可以直接拖进来、按 Ctrl+V 粘贴截图，一次可以选多张：左边列表能来回切着比较
+            </div>
+            <div class="viewer" id="viewer" hidden>
+              <img id="preview" alt="预览" />
+              <div class="boxes" id="boxes"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 右栏：分数、明细、打码控件。参数跟着它们的对象待在一起 -->
+        <aside class="rail-right">
+          <div class="card" id="resultHint">
+            <h2>这张图会给出什么</h2>
+            <div class="hint">
+              选一张图后这里依次显示：<br />
+              <b>露骨指数</b>（检出框并集面积 ÷ 整图面积 × 100）、
+              <b>检出明细</b>（部位 / 置信度 / 框像素）与<b>打码结果</b>。<br />
+              左边可以堆多张，来回切着比较不同阈值、不同档位下的分数。
+            </div>
+          </div>
+
+          <!-- 检测跑不起来（权重未就位 / 推理失败）时的显眼提示 -->
+          <div class="banner bad" id="failedCard" hidden>
+            <b id="failedText">检测没跑起来</b>
+            <span class="spacer"></span>
+            <button id="btnGoModels" type="button">去模型页下载</button>
+          </div>
+
+          <div class="card">
+            <h2>评分</h2>
+            <div class="score-big" id="scoreValue">—<small>/100</small></div>
+            <div class="kv-grid">
+              <div class="kv"><span>检出覆盖率</span><span class="mono" id="coverage">—</span></div>
+              <div class="kv"><span>检出部位数</span><span class="mono" id="detCount">—</span></div>
+              <div class="kv"><span>推理耗时</span><span class="mono" id="costMs">—</span></div>
+              <div class="kv"><span>所用阈值</span><span class="mono" id="usedThreshold">—</span></div>
+            </div>
+            <p class="legend" style="margin: 8px 0 0">露骨指数 = 检出框并集面积 ÷ 整图面积 × 100，跟插件打码时的判断口径一致。</p>
+          </div>
+
+          <div class="card">
+            <h2>检出明细</h2>
+            <div class="dets-wrap">
+              <table class="dets">
+                <thead><tr><th>部位</th><th>置信度</th><th class="num">框(px)</th></tr></thead>
+                <tbody id="detBody"><tr><td colspan="3" class="muted">选一张图后显示检出部位</td></tr></tbody>
+              </table>
+            </div>
+            <div class="dets-note" id="wouldCensorNote"></div>
+          </div>
+
+          <div class="card">
+            <h2>打码</h2>
+            <div class="censor-controls">
+              <div class="seg" id="styleSeg"></div>
+              <label class="slider-field">块大小 <input type="range" id="block" min="4" max="48" step="2" /><span class="val" id="blockVal"></span></label>
+              <label class="slider-field">外扩 <input type="range" id="padding" min="0" max="64" step="2" /><span class="val" id="paddingVal"></span></label>
+              <label class="slider-field">整张阈值 <input type="range" id="fullArea" min="0" max="1" step="0.05" /><span class="val" id="fullAreaVal"></span></label>
+              <label class="slider-field check"><input type="checkbox" id="showBoxes" checked /> 显示检出框</label>
+              <label class="slider-field check"><input type="checkbox" id="forceFull" /> 整张打码预览（盖满整图的框）</label>
+            </div>
+            <div class="kv"><span>状态</span><span id="censorState">—</span></div>
+            <div class="kv"><span>打码后覆盖率</span><span class="mono" id="censorCoverage">—</span></div>
+            <div class="hint" id="censorHint"></div>
+            <div class="row-actions" style="margin-top: 10px">
+              <button id="btnCensor" class="primary">重新打码</button>
+              <button id="btnDownload">下载打码图</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="pane" data-tab="models" hidden></section>
+    <section class="pane" data-tab="status" hidden></section>
+    <section class="pane" data-tab="settings" hidden></section>
+  </main>
+
+  <div id="toast"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

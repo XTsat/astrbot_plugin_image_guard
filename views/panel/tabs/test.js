@@ -1,0 +1,726 @@
+// 打码测试页（默认首页）：把图拖进来，跑一次本地 NSFW 检测，看露骨指数、检出框和只糊这些位置之后的样子。
+// 通信只走 bridge（ctx.api），禁止裸 fetch；原图用 blob URL 本地预览，打码图用 censor 返回的 data URL。
+export default {
+  id: "test",
+  title: "打码测试",
+
+  mount(root, ctx) {
+    "use strict";
+
+    const el = (id) => root.querySelector("#" + id);
+    const api = ctx.api;
+    const EP = ctx.EP;
+    const toast = ctx.toast;
+    const escapeHtml = ctx.escapeHtml;
+    const fmtBytes = ctx.fmtBytes;
+
+    const state = {
+      cfg: null,
+      items: new Map(),
+      currentId: null,
+      presets: [],
+      style: "mosaic",
+      styles: [],
+      imgsz: 960,
+      viewMode: "censor", // censor | orig
+      peeking: false,
+      showBoxes: true,
+      forceFull: false,
+    };
+
+    // ---- 小工具 ----
+
+    function debounce(fn, wait) {
+      let timer = 0;
+      return (...args) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn(...args), wait);
+      };
+    }
+
+    const current = () => (state.currentId ? state.items.get(state.currentId) : null);
+
+    /** 置信度/露骨指数的颜色分档：只是给人一眼的分级，不参与任何判断。 */
+    function toneOf(value) {
+      if (value == null) return "";
+      if (value < 5) return "ok";
+      if (value < 15) return "warn";
+      return "bad";
+    }
+
+    // ---- 初始化 ----
+
+    async function boot() {
+      let cfg;
+      try {
+        cfg = await ctx.describe();
+      } catch (err) {
+        fatal(`读不到插件信息：${err && err.message ? err.message : err}`);
+        el("thumbs").innerHTML = '<li class="list-empty">后端没有响应<br />稍后刷新页面再试</li>';
+        return;
+      }
+      state.cfg = cfg;
+
+      const options = cfg.options || {};
+      const model = cfg.model || {};
+      const censor = cfg.censor || {};
+
+      renderPresets(options.presets || [], model.preset || "");
+
+      const [tMin, tMax] = options.threshold_range || [0.01, 0.3];
+      const threshold = Number(model.threshold) || tMin;
+      el("threshold").min = String(tMin);
+      el("threshold").max = String(tMax);
+      el("threshold").value = String(threshold);
+      el("thresholdNum").min = String(tMin);
+      el("thresholdNum").max = String(tMax);
+      el("thresholdNum").value = String(threshold);
+
+      const choices = options.imgsz_choices || [640, 960, 1280];
+      el("imgsz").innerHTML = choices
+        .map((value) => `<option value="${value}">${value}</option>`)
+        .join("");
+      el("imgsz").value = String(choices.includes(model.imgsz) ? model.imgsz : choices[0]);
+      state.imgsz = Number(el("imgsz").value);
+
+      setRange("block", options.block_range, censor.block);
+      setRange("padding", options.padding_range, censor.padding);
+      setRange("fullArea", options.full_area_range, censor.full_area);
+
+      state.styles = options.styles || [];
+      state.style = censor.style || (state.styles[0] && state.styles[0].value) || "mosaic";
+      el("styleSeg").innerHTML = state.styles
+        .map(
+          (item) =>
+            `<button type="button" data-style="${escapeHtml(item.value)}"${
+              item.value === state.style ? ' class="on"' : ""
+            }>${escapeHtml(item.label || item.value)}</button>`,
+        )
+        .join("");
+
+      syncSliderLabels();
+      bindEvents();
+      render();
+    }
+
+    /** 把 [min, max] 与初始值写进一个 range 控件；后端没给范围就保留 HTML 里的兜底值。 */
+    function setRange(id, range, value) {
+      const node = el(id);
+      if (Array.isArray(range) && range.length === 2) {
+        node.min = String(range[0]);
+        node.max = String(range[1]);
+      }
+      const fallback = Number(node.value);
+      const next = value == null || Number.isNaN(Number(value)) ? fallback : Number(value);
+      node.value = String(next);
+    }
+
+    function fatal(message) {
+      toast(message, true);
+    }
+
+    function bindEvents() {
+      el("drop").addEventListener("click", () => el("file").click());
+      el("placeholder").addEventListener("click", () => el("file").click());
+      el("file").addEventListener("change", (event) => {
+        addFiles(event.target.files);
+        event.target.value = "";
+      });
+
+      ["dragenter", "dragover"].forEach((name) =>
+        document.addEventListener(name, (event) => {
+          event.preventDefault();
+          el("drop").classList.add("hot");
+        }),
+      );
+      ["dragleave", "drop"].forEach((name) =>
+        document.addEventListener(name, (event) => {
+          event.preventDefault();
+          el("drop").classList.remove("hot");
+          if (name === "drop" && event.dataTransfer) addFiles(event.dataTransfer.files);
+        }),
+      );
+
+      document.addEventListener("paste", (event) => {
+        const files = Array.from((event.clipboardData && event.clipboardData.files) || []);
+        if (files.length) addFiles(files);
+      });
+
+      el("preset").addEventListener("change", () => {
+        syncModelHint();
+        invalidateScores();
+        requestScore(state.currentId, true);
+      });
+
+      el("imgsz").addEventListener("change", () => {
+        state.imgsz = Number(el("imgsz").value) || state.imgsz;
+        invalidateScores();
+        requestScore(state.currentId, true);
+      });
+
+      const applyThreshold = debounce((value) => {
+        el("threshold").value = value;
+        el("thresholdNum").value = value;
+        invalidateScores();
+        requestScore(state.currentId, true);
+      }, 320);
+      el("threshold").addEventListener("input", (event) => applyThreshold(event.target.value));
+      el("thresholdNum").addEventListener("change", (event) => {
+        const min = Number(el("thresholdNum").min) || 0.01;
+        const max = Number(el("thresholdNum").max) || 0.3;
+        const value = Math.min(max, Math.max(min, Number(event.target.value) || min));
+        applyThreshold(String(value));
+      });
+
+      el("styleSeg").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-style]");
+        if (!button) return;
+        state.style = button.dataset.style;
+        [...el("styleSeg").children].forEach((node) => node.classList.toggle("on", node === button));
+        recensor();
+      });
+
+      const onCensorParam = debounce(() => {
+        syncSliderLabels();
+        recensor();
+      }, 220);
+      el("block").addEventListener("input", onCensorParam);
+      el("padding").addEventListener("input", onCensorParam);
+      el("fullArea").addEventListener("input", onCensorParam);
+
+      el("showBoxes").addEventListener("change", (event) => {
+        state.showBoxes = event.target.checked;
+        paint();
+      });
+      el("forceFull").addEventListener("change", (event) => {
+        state.forceFull = event.target.checked;
+        recensor();
+      });
+
+      el("viewSeg").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-view]");
+        if (!button) return;
+        state.viewMode = button.dataset.view;
+        [...el("viewSeg").children].forEach((node) => node.classList.toggle("on", node === button));
+        paint();
+      });
+
+      const peek = el("btnPeek");
+      const startPeek = () => {
+        state.peeking = true;
+        paint();
+      };
+      const stopPeek = () => {
+        if (!state.peeking) return;
+        state.peeking = false;
+        paint();
+      };
+      // 「按住看原图」：指针按下看原图，松开/移出/失焦都回到打码图，别让预览卡在原图
+      peek.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        startPeek();
+      });
+      peek.addEventListener("pointerup", stopPeek);
+      peek.addEventListener("pointerleave", stopPeek);
+      peek.addEventListener("pointercancel", stopPeek);
+      window.addEventListener("blur", stopPeek);
+
+      el("btnCensor").addEventListener("click", () => recensor(true));
+      el("btnDownload").addEventListener("click", download);
+      el("btnClear").addEventListener("click", clearAll);
+      el("btnGoModels").addEventListener("click", () => ctx.go("models"));
+      el("thumbs").addEventListener("click", onThumbClick);
+    }
+
+    // ---- 顶部参数条 ----
+
+    /** 档位下拉：全部档位都列出来（没装的标出来并给一句提示），装没装由后端说了算。 */
+    function renderPresets(presets, preferred) {
+      state.presets = presets || [];
+      el("preset").innerHTML = state.presets
+        .map(
+          (item) =>
+            `<option value="${escapeHtml(item.value)}">${escapeHtml(item.label || item.value)}${
+              item.installed ? "" : "（未安装）"
+            }</option>`,
+        )
+        .join("");
+      if (!state.presets.length) {
+        el("preset").innerHTML = '<option value="">没有可用的模型档位</option>';
+        el("preset").disabled = true;
+      } else {
+        const wanted = state.presets.some((item) => item.value === preferred)
+          ? preferred
+          : (state.presets.find((item) => item.installed) || state.presets[0]).value;
+        el("preset").value = wanted;
+      }
+      syncModelHint();
+    }
+
+    function syncModelHint() {
+      const hint = el("modelHint");
+      const item = state.presets.find((entry) => entry.value === el("preset").value);
+      if (!item) {
+        hint.className = "hint-inline warn";
+        hint.textContent = "没有档位，先去「模型下载」页装一个";
+        return;
+      }
+      if (!item.installed) {
+        hint.className = "hint-inline warn";
+        hint.textContent = `${item.filename || item.value} 还没下载`;
+        return;
+      }
+      hint.className = "hint-inline";
+      hint.textContent = item.filename || "";
+    }
+
+    function syncSliderLabels() {
+      el("blockVal").textContent = el("block").value;
+      el("paddingVal").textContent = el("padding").value;
+      el("fullAreaVal").textContent = Number(el("fullArea").value).toFixed(2);
+    }
+
+    // ---- 图片 ----
+
+    function suffixOf(name, type) {
+      const dot = String(name || "").lastIndexOf(".");
+      if (dot > 0 && String(name).length - dot <= 6) return String(name).slice(dot).toLowerCase();
+      if ((type || "").includes("png")) return ".png";
+      if ((type || "").includes("webp")) return ".webp";
+      return ".jpg";
+    }
+
+    function newItem(info) {
+      return {
+        id: info.image_id,
+        name: info.name,
+        bytes: info.bytes,
+        width: info.width,
+        height: info.height,
+        url: info.url,
+        score: null, // panel/score 的整个 payload 放这里，渲染只读它
+        failed: false,
+        error: "",
+        stale: false,
+        scoring: null,
+        needsRescore: false,
+        scoreToken: 0,
+        censor: null, // panel/censor 的整个 payload
+        censorToken: 0,
+      };
+    }
+
+    async function addFiles(fileList) {
+      const files = Array.from(fileList || []).filter((file) => (file.type || "").startsWith("image/"));
+      if (!files.length) {
+        if (fileList && fileList.length) toast("这些文件不是图片", true);
+        return;
+      }
+      const limits = (state.cfg && state.cfg.limits) || {};
+      const maxBytes = Number(limits.max_upload_bytes) || 0;
+      const maxImages = Number(limits.max_images) || 0;
+
+      for (const file of files) {
+        if (maxBytes && file.size > maxBytes) {
+          toast(`${file.name || "这张图"} ${fmtBytes(file.size)} 超过上限 ${fmtBytes(maxBytes)}`, true);
+          continue;
+        }
+        if (maxImages && state.items.size >= maxImages) {
+          toast(`面板最多同时留 ${maxImages} 张，先删掉几张再传`, true);
+          break;
+        }
+        try {
+          const info = await api.upload(EP.upload, file);
+          state.items.set(info.image_id, newItem({
+            image_id: info.image_id,
+            name: file.name || `粘贴图片${suffixOf(file.name, file.type)}`,
+            bytes: info.bytes,
+            width: info.width,
+            height: info.height,
+            url: URL.createObjectURL(file),
+          }));
+          state.currentId = info.image_id;
+          render();
+          await requestScore(info.image_id, true);
+        } catch (err) {
+          toast(`上传失败：${err && err.message ? err.message : err}`, true);
+        }
+      }
+    }
+
+    function onThumbClick(event) {
+      const del = event.target.closest(".del");
+      const node = event.target.closest(".thumb");
+      if (!node) return;
+      if (del) {
+        // 删除按钮在列表项里面，不拦住就会顺带把这张图选中
+        event.stopPropagation();
+        removeItem(node.dataset.id);
+        return;
+      }
+      select(node.dataset.id);
+    }
+
+    function select(id) {
+      if (state.currentId === id) return;
+      state.currentId = id;
+      render();
+      const item = current();
+      if (item && item.score == null && !item.failed && !item.scoring) requestScore(id, true);
+    }
+
+    function invalidateScores() {
+      state.items.forEach((item) => {
+        if (item.score != null) item.stale = true;
+      });
+    }
+
+    function removeItem(id) {
+      const item = state.items.get(id);
+      if (!item) return;
+      if (item.url && item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+      state.items.delete(id);
+      // 后端那份暂存也顺手释放；失败无所谓，超出上限会自己挤掉最早的
+      api.post(EP.imageDelete, { image_id: id }).catch(() => {});
+      if (state.currentId === id) {
+        const next = state.items.keys().next();
+        state.currentId = next.done ? null : next.value;
+      }
+      render();
+      const active = current();
+      if (active && active.score == null && !active.failed && !active.scoring) {
+        requestScore(active.id, true);
+      }
+    }
+
+    function clearAll() {
+      if (!state.items.size) {
+        toast("列表已经是空的");
+        return;
+      }
+      const ids = [...state.items.keys()];
+      state.items.forEach((item) => {
+        if (item.url && item.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
+      });
+      state.items.clear();
+      state.currentId = null;
+      ids.forEach((id) => api.post(EP.imageDelete, { image_id: id }).catch(() => {}));
+      render();
+    }
+
+    // ---- 检测（panel/score）----
+
+    /** 同一张图的评分请求串行化：正在跑就只记一笔「回头再算」，避免重复请求与结果错序。 */
+    function requestScore(id, force) {
+      const item = id ? state.items.get(id) : null;
+      if (!item) return Promise.resolve();
+      if (item.scoring) {
+        item.needsRescore = item.needsRescore || Boolean(force);
+        return item.scoring;
+      }
+      if (!force && item.score != null && !item.stale) return Promise.resolve();
+
+      item.scoring = runScore(item).finally(() => {
+        item.scoring = null;
+        // 列表里的「检测中…」分片要等这一笔结束才换成分数：跑分过程中已经渲染过一次
+        renderList();
+        renderSummary();
+        if (item.needsRescore) {
+          item.needsRescore = false;
+          requestScore(item.id, true);
+        }
+      });
+      return item.scoring;
+    }
+
+    async function runScore(item) {
+      const token = ++item.scoreToken;
+      try {
+        const data = await api.post(EP.score, {
+          image_id: item.id,
+          preset: el("preset").value,
+          threshold: Number(el("thresholdNum").value),
+          imgsz: Number(el("imgsz").value) || state.imgsz,
+        });
+        if (token !== item.scoreToken) return; // 已有更新的请求在跑，丢掉这次结果
+        item.score = data;
+        item.failed = Boolean(data.failed);
+        item.error = data.error || "";
+        item.stale = false;
+        if (data.width) item.width = data.width;
+        if (data.height) item.height = data.height;
+        item.censor = null;
+      } catch (err) {
+        if (token !== item.scoreToken) return;
+        item.score = null;
+        item.failed = true;
+        item.error = err && err.message ? err.message : String(err);
+        item.censor = null;
+      }
+
+      if (item.id === state.currentId) {
+        render();
+        if (!item.failed) recensor();
+      } else {
+        renderList();
+        renderSummary();
+      }
+    }
+
+    // ---- 打码（panel/censor）----
+
+    /** 请求打码：勾了「整张打码预览」就用一个盖满整图的框，看 full_area 的效果。 */
+    async function recensor(manual) {
+      const item = current();
+      if (!item) return;
+      const boxes = boxesFor(item);
+      if (!boxes.length) {
+        renderCensorState();
+        if (manual) toast("还没有检出框，没什么可糊的", true);
+        return;
+      }
+
+      const token = ++item.censorToken;
+      try {
+        const data = await api.post(EP.censor, {
+          image_id: item.id,
+          boxes,
+          style: state.style,
+          block: Number(el("block").value),
+          padding: Number(el("padding").value),
+          full_area: Number(el("fullArea").value),
+        });
+        if (token !== item.censorToken) return; // 参数又变了，这次结果已经过期
+        item.censor = data;
+        paint();
+        renderCensorState();
+        if (manual) toast(data.changed ? `已重新打码${data.full ? "（整张）" : ""}` : "这张图没有可糊的位置");
+      } catch (err) {
+        if (token !== item.censorToken) return;
+        item.censor = null;
+        renderCensorState(err && err.message ? err.message : "打码失败");
+        if (manual) toast(`打码失败：${err && err.message ? err.message : err}`, true);
+      }
+    }
+
+    /** 打码用的框：整张预览 → 盖满整图；否则用本次检测的 boxes。 */
+    function boxesFor(item) {
+      if (state.forceFull) {
+        if (!item.width || !item.height) return [];
+        return [[0, 0, item.width, item.height]];
+      }
+      const boxes = (item.score && item.score.boxes) || [];
+      return Array.isArray(boxes) ? boxes : [];
+    }
+
+    async function download() {
+      const item = current();
+      if (!item || !item.censor || !item.censor.changed) {
+        toast("还没有打码结果：先让这张图跑出检出框，再点「重新打码」", true);
+        return;
+      }
+      const base = (item.name || "image").replace(/\.[^.]+$/, "");
+      const ext = String(item.censor.preview || "").startsWith("data:image/png") ? ".png" : ".jpg";
+      try {
+        await api.download(EP.download, { image_id: item.id }, `${base}_censored${ext}`);
+      } catch (err) {
+        toast(`下载失败：${err && err.message ? err.message : err}`, true);
+      }
+    }
+
+    // ---- 渲染 ----
+
+    function render() {
+      renderList();
+      paint();
+      renderScore();
+      renderDetections();
+      renderCensorState();
+      renderSummary();
+    }
+
+    function renderList() {
+      if (!state.items.size) {
+        el("thumbs").innerHTML = '<li class="list-empty">还没有图片<br />拖一张进来，或按 Ctrl+V 粘贴</li>';
+        el("thumbCount").textContent = "还没有图片";
+        return;
+      }
+      el("thumbs").innerHTML = [...state.items.values()]
+        .map((item) => {
+          let chip = '<span class="chip">待检测</span>';
+          if (item.failed) chip = '<span class="chip bad">失败</span>';
+          else if (item.scoring) chip = '<span class="chip">检测中…</span>';
+          else if (item.score && item.score.value != null) {
+            chip = `<span class="chip ${toneOf(item.score.value)}">${Number(item.score.value).toFixed(1)}${
+              item.stale ? "?" : ""
+            }</span>`;
+          }
+          const active = item.id === state.currentId ? " active" : "";
+          return `<li class="thumb${active}" data-id="${escapeHtml(item.id)}">
+            <img src="${item.url}" alt="" />
+            <div class="meta">
+              <div class="name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
+              <div class="sub">${Number(item.width) || "?"}×${Number(item.height) || "?"} · ${fmtBytes(item.bytes)}</div>
+            </div>
+            ${chip}
+            <button class="del" type="button" title="从列表移除这张">×</button>
+          </li>`;
+        })
+        .join("");
+
+      const total = state.items.size;
+      const scored = [...state.items.values()].filter((item) => item.score && !item.failed).length;
+      el("thumbCount").textContent = `${total} 张 · 已检测 ${scored} 张`;
+    }
+
+    function renderSummary() {
+      const scored = [...state.items.values()].filter((item) => item.score && !item.failed);
+      if (!scored.length) {
+        el("summaryBadge").textContent = "";
+        return;
+      }
+      const values = scored.map((item) => Number(item.score.value) || 0);
+      const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
+      el("summaryBadge").textContent = `已检测 ${scored.length} 张 · 平均指数 ${avg.toFixed(1)}`;
+    }
+
+    function paint() {
+      const item = current();
+      if (!item) {
+        el("viewer").hidden = true;
+        el("placeholder").hidden = false;
+        el("resultHint").hidden = false;
+        el("btnPeek").hidden = true;
+        el("fileName").textContent = "未选择图片";
+        el("fileDims").textContent = "";
+        el("boxes").innerHTML = "";
+        return;
+      }
+
+      el("viewer").hidden = false;
+      el("placeholder").hidden = true;
+      el("btnPeek").hidden = false;
+      el("resultHint").hidden = !item.failed && item.score != null;
+      el("fileName").textContent = item.name;
+      el("fileDims").textContent = `${Number(item.width) || "?"}×${Number(item.height) || "?"} · ${fmtBytes(item.bytes)}`;
+
+      const censored = item.censor && item.censor.changed ? item.censor.preview : null;
+      const showCensored = !state.peeking && state.viewMode === "censor" && Boolean(censored);
+      const src = showCensored ? censored : item.url;
+      if (el("preview").getAttribute("src") !== src) el("preview").setAttribute("src", src);
+      drawBoxes();
+    }
+
+    /** 检出框叠加层：原图像素坐标 → 相对宽高的百分比，跟着图片缩放走，不用像素硬算。 */
+    function drawBoxes() {
+      const container = el("boxes");
+      container.innerHTML = "";
+      const item = current();
+      if (!item || !state.showBoxes || item.failed) return;
+      if (!item.width || !item.height) return;
+      const detections = (item.score && item.score.detections) || [];
+      detections.forEach((det) => {
+        const box = Array.isArray(det.box) ? det.box : null;
+        if (!box || box.length !== 4) return;
+        const [x1, y1, x2, y2] = box.map(Number);
+        const node = document.createElement("div");
+        node.className = "box";
+        node.style.left = `${(x1 / item.width) * 100}%`;
+        node.style.top = `${(y1 / item.height) * 100}%`;
+        node.style.width = `${((x2 - x1) / item.width) * 100}%`;
+        node.style.height = `${((y2 - y1) / item.height) * 100}%`;
+        const label = document.createElement("span");
+        label.textContent = `${det.label || "?"} ${Number(det.confidence || 0).toFixed(2)}`;
+        node.appendChild(label);
+        container.appendChild(node);
+      });
+    }
+
+    function renderScore() {
+      const item = current();
+      const score = item && item.score && !item.failed ? item.score : null;
+      const has = Boolean(score);
+      el("failedCard").hidden = !(item && item.failed);
+      if (item && item.failed) el("failedText").textContent = item.error || "检测没跑起来";
+      el("scoreValue").innerHTML = has
+        ? `${Number(score.value || 0).toFixed(1)}<small>/100</small>`
+        : "—<small>/100</small>";
+      el("scoreValue").style.color = has ? `var(--${toneOf(score.value) || "text"})` : "var(--text)";
+      el("coverage").textContent = has && score.coverage != null ? `${(Number(score.coverage) * 100).toFixed(1)}%` : "—";
+      el("detCount").textContent = has ? String((score.detections || []).length) : "—";
+      el("costMs").textContent = has && score.cost_ms != null ? `${Number(score.cost_ms).toFixed(0)} ms` : "—";
+      el("usedThreshold").textContent = has && score.threshold != null ? String(score.threshold) : "—";
+    }
+
+    function renderDetections() {
+      const item = current();
+      const detections = (item && item.score && !item.failed && item.score.detections) || [];
+      el("detBody").innerHTML = detections.length
+        ? detections
+            .slice()
+            .sort((a, b) => Number(b.confidence || 0) - Number(a.confidence || 0))
+            .map((det) => {
+              const [x1, y1, x2, y2] = (det.box || [0, 0, 0, 0]).map(Number);
+              return `<tr><td>${escapeHtml(det.label || "?")}</td>
+                <td class="mono">${Number(det.confidence || 0).toFixed(3)}</td>
+                <td class="mono">${Math.round(x1)},${Math.round(y1)} · ${Math.round(x2 - x1)}×${Math.round(y2 - y1)}</td></tr>`;
+            })
+            .join("")
+        : '<tr><td colspan="3" class="muted">—</td></tr>';
+
+      const note = el("wouldCensorNote");
+      const score = item && !item.failed ? item.score : null;
+      if (!score) {
+        note.textContent = "";
+      } else if (score.would_censor) {
+        note.textContent = `按插件配置的「整张阈值」，这批框会走整张打码。${score.note || ""}`;
+      } else {
+        note.textContent = score.note || "";
+      }
+    }
+
+    function renderCensorState(errorText) {
+      const item = current();
+      const censored = item && item.censor;
+      if (errorText) {
+        el("censorState").textContent = "打码失败";
+        el("censorCoverage").textContent = "—";
+        el("censorHint").textContent = errorText;
+        return;
+      }
+      if (!censored) {
+        if (!item) {
+          el("censorState").textContent = "—";
+          el("censorCoverage").textContent = "—";
+          el("censorHint").textContent = "";
+        } else if (item.failed) {
+          el("censorState").textContent = "检测失败，没有框";
+          el("censorCoverage").textContent = "—";
+          el("censorHint").textContent = "检测没跑起来时拿不到检出框；想单独看整张糊的效果，勾上「整张打码预览」。";
+        } else {
+          el("censorState").textContent = item.score ? "待打码" : "检测中…";
+          el("censorCoverage").textContent = "—";
+          el("censorHint").textContent = "";
+        }
+        return;
+      }
+      el("censorState").textContent = !censored.changed
+        ? "未改动"
+        : censored.full
+          ? "整张打码"
+          : `局部打码 ${Number(censored.count) || 0} 处`;
+      el("censorCoverage").textContent =
+        censored.coverage != null ? `${(Number(censored.coverage) * 100).toFixed(1)}%` : "—";
+      if (!censored.changed) {
+        el("censorHint").textContent = "这张图没有可糊的位置（没有框，或框都是 0 面积）。";
+      } else if (censored.full) {
+        el("censorHint").textContent =
+          "检出并集超过了「整张阈值」，于是整张糊掉——把阈值调高可以只糊局部。";
+      } else {
+        el("censorHint").textContent = `${censored.note || "预览已换成打码结果"}；按住「按住看原图」可对比。`;
+      }
+    }
+
+    boot();
+  },
+};
