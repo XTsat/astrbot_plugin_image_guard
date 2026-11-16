@@ -143,6 +143,19 @@
               <button id="btnDownload">下载打码图</button>
             </div>
           </div>
+
+          <!-- 模型审查：跟上面的局部打码是两条独立的闸；逻辑在 tabs/test.js -->
+          <div class="card" id="llmCard">
+            <h2>模型审查</h2>
+            <p class="hint">
+              用能看图的模型判断这张图是否违规（血腥 / 隐私 / 引流 / 涉未成年人等），与左侧局部打码是两条独立的闸。
+            </p>
+            <div id="llmNotes"></div>
+            <div class="row-actions" style="margin-top: 10px">
+              <button id="btnReview" class="primary" type="button" disabled>试跑模型审查</button>
+            </div>
+            <div id="llmResult"></div>
+          </div>
         </aside>
       </div>
     </section>

@@ -26,7 +26,14 @@ export default {
       peeking: false,
       showBoxes: true,
       forceFull: false,
+      // 模型审查：只留「当前这张图」的一次试跑结果，切图就清空，绝不留上一张的结论
+      review: null,
+      reviewing: false,
+      reviewError: "",
     };
+
+    // 试跑请求的序号：切图或重跑之后，迟到的旧响应一律丢掉
+    let reviewToken = 0;
 
     // ---- 小工具 ----
 
@@ -228,6 +235,7 @@ export default {
       el("btnCensor").addEventListener("click", () => recensor(true));
       el("btnDownload").addEventListener("click", download);
       el("btnClear").addEventListener("click", clearAll);
+      el("btnReview").addEventListener("click", () => runReview());
       el("btnGoModels").addEventListener("click", () => ctx.go("models"));
       el("thumbs").addEventListener("click", onThumbClick);
     }
@@ -340,6 +348,7 @@ export default {
             url: URL.createObjectURL(file),
           }));
           state.currentId = info.image_id;
+          clearReview();
           render();
           await requestScore(info.image_id, true);
         } catch (err) {
@@ -364,6 +373,7 @@ export default {
     function select(id) {
       if (state.currentId === id) return;
       state.currentId = id;
+      clearReview();
       render();
       const item = current();
       if (item && item.score == null && !item.failed && !item.scoring) requestScore(id, true);
@@ -386,6 +396,7 @@ export default {
         const next = state.items.keys().next();
         state.currentId = next.done ? null : next.value;
       }
+      clearReview();
       render();
       const active = current();
       if (active && active.score == null && !active.failed && !active.scoring) {
@@ -404,6 +415,7 @@ export default {
       });
       state.items.clear();
       state.currentId = null;
+      clearReview();
       ids.forEach((id) => api.post(EP.imageDelete, { image_id: id }).catch(() => {}));
       render();
     }
@@ -528,6 +540,198 @@ export default {
       }
     }
 
+    // ---- 模型审查（panel/review）----
+
+    /** describe 里的模型审查快照；后端没上报 llm 段时给 null，卡片说明改成对应文案。 */
+    function llmInfo() {
+      const llm = state.cfg && state.cfg.llm;
+      return llm && typeof llm === "object" ? llm : null;
+    }
+
+    /** 事项 key → 中文名：先查 describe().llm.categories，查不到就原样显示 key。 */
+    function categoryLabel(key) {
+      const info = llmInfo();
+      const list = info && Array.isArray(info.categories) ? info.categories : [];
+      const hit = list.find((entry) => entry && entry.key === key);
+      const label = hit && hit.label ? String(hit.label) : "";
+      return label || String(key || "");
+    }
+
+    /** 动作枚举 → 中文名（后端没给 action_label 时的兜底）。 */
+    function actionLabel(action) {
+      return { block: "不发这张", blur: "整张糊", pass: "放行" }[action] || String(action || "—");
+    }
+
+    function severityLabel(severity) {
+      const text = String(severity || "");
+      return { low: "低", medium: "中", high: "高" }[text] || text || "—";
+    }
+
+    /** 失败策略的中文说明：优先从后端拼好的 reason 里取，取不到退回 action_label。 */
+    function failActionText(data) {
+      const hit = /按「([^」]+)」处理/.exec(String(data.reason || ""));
+      if (hit) return hit[1];
+      return String(data.action_label || actionLabel(data.action));
+    }
+
+    /** 完整策略表（10 项）：默认收起，展开是「类别中文名 → 动作中文名」。 */
+    function policyHtml(policy) {
+      const map = policy && typeof policy === "object" ? policy : {};
+      const info = llmInfo();
+      const known = (info && Array.isArray(info.categories) ? info.categories : [])
+        .map((entry) => entry && entry.key)
+        .filter((key) => key && Object.prototype.hasOwnProperty.call(map, key));
+      const keys = known.concat(
+        Object.keys(map).filter((key) => known.indexOf(key) < 0),
+      );
+      if (!keys.length) return "";
+      const rows = keys
+        .map(
+          (key) =>
+            `<div class="kv"><span>${escapeHtml(categoryLabel(key))}</span><span>${escapeHtml(
+              actionLabel(map[key]),
+            )}</span></div>`,
+        )
+        .join("");
+      return `<details class="collapse" style="margin-top: var(--sp-2)">
+        <summary>策略详情（${keys.length} 项）</summary>
+        <div class="collapse-body">${rows}</div>
+      </details>`;
+    }
+
+    /** 切图 / 删图 / 换图之后：作废在跑的请求，卡片回到「还没跑过」。 */
+    function clearReview() {
+      reviewToken += 1;
+      state.review = null;
+      state.reviewError = "";
+      state.reviewing = false;
+    }
+
+    /** 试跑一次模型审查：每次都真的打接口，不沿用上一次的前端结果。 */
+    async function runReview() {
+      const item = current();
+      if (!item) {
+        toast("先传一张图再试跑模型审查", true);
+        return;
+      }
+      if (state.reviewing) return;
+      const token = ++reviewToken;
+      state.reviewing = true;
+      state.review = null;
+      state.reviewError = "";
+      renderReview();
+      try {
+        const data = await api.post(EP.review, { image_id: item.id });
+        if (token !== reviewToken || state.currentId !== item.id) return;
+        state.review = data && typeof data === "object" ? data : {};
+      } catch (err) {
+        if (token !== reviewToken || state.currentId !== item.id) return;
+        state.reviewError = err && err.message ? err.message : String(err);
+      } finally {
+        if (token === reviewToken && state.currentId === item.id) {
+          state.reviewing = false;
+          renderReview();
+        }
+      }
+    }
+
+    function renderReview() {
+      const item = current();
+      const info = llmInfo();
+
+      // 卡片顶部：开关关着、没有可用模型，先告诉用户「试跑能用，但发出去不会生效」
+      const notes = [];
+      if (!info) {
+        notes.push("没有读到模型审查配置（后端没上报 llm 段），试跑仍可用；要在发送时生效请检查插件版本。");
+      } else {
+        if (!info.enabled) {
+          notes.push("模型审查当前关闭，试跑仍可用；要在发送时生效请到设置页打开");
+        }
+        const providers = Array.isArray(info.providers) ? info.providers : [];
+        if (!providers.length) {
+          notes.push("没有可用的对话模型，先到 AstrBot 的「服务提供商」里配一个支持图像的模型");
+        }
+      }
+      el("llmNotes").innerHTML = notes
+        .map((text) => `<div class="banner" style="margin-bottom: var(--sp-2)">${escapeHtml(text)}</div>`)
+        .join("");
+
+      const button = el("btnReview");
+      button.disabled = !item || state.reviewing;
+      button.textContent = state.reviewing ? "审查中…" : "试跑模型审查";
+
+      // 重新渲染时别把已经展开的「策略详情」合上
+      const result = el("llmResult");
+      const wasOpen = Boolean(result.querySelector("details.collapse[open]"));
+      result.innerHTML = reviewBody(item);
+      if (wasOpen) {
+        const details = result.querySelector("details.collapse");
+        if (details) details.open = true;
+      }
+    }
+
+    /** 结果区：跳过（灰）/ 失败（红）/ 正常（结论 + 明细 + 策略详情）。 */
+    function reviewBody(item) {
+      if (!item) return '<div class="hint">先传一张图，这里会显示模型怎么判这张图。</div>';
+      if (state.reviewError) {
+        return `<div class="banner bad"><b>试跑没跑成</b> ${escapeHtml(state.reviewError)}</div>`;
+      }
+      const data = state.review;
+      if (!data) {
+        return state.reviewing
+          ? '<div class="hint">模型正在看图，通常要 2~10 秒…</div>'
+          : '<div class="hint">还没跑过。点上面的按钮，让模型把这张图看一遍。</div>';
+      }
+
+      if (data.skipped) {
+        const reason = String(data.reason_if_skipped || data.error || "这次没有送审");
+        const tail = data.failed
+          ? `<div class="hint" style="margin-top: var(--sp-1)">真发出去时按当前失败策略处理：${escapeHtml(
+              failActionText(data),
+            )}</div>`
+          : "";
+        return `<div class="banner muted"><b>没有送审</b> ${escapeHtml(reason)}</div>${tail}`;
+      }
+
+      if (data.failed) {
+        const error = String(data.error || data.reason || "审查没跑成");
+        return `<div class="banner bad"><b>审查没跑成</b> ${escapeHtml(error)}</div>
+          <div class="hint" style="margin-top: var(--sp-1)">真发出去时按当前失败策略处理：${escapeHtml(
+            failActionText(data),
+          )}</div>`;
+      }
+
+      const violation = Boolean(data.violation);
+      const categories = Array.isArray(data.categories) ? data.categories : [];
+      const categoryText = categories.length
+        ? categories
+            .map((key) => `<span class="badge${violation ? " bad" : ""}">${escapeHtml(categoryLabel(key))}</span>`)
+            .join(" ")
+        : '<span class="muted">没有命中任何事项</span>';
+      const confidence = Number(data.confidence);
+      const confidenceText = Number.isFinite(confidence) ? `${Math.round(confidence * 100)}%` : "—";
+      const costMs = Number(data.cost_ms);
+      const costText = Number.isFinite(costMs) ? `${Math.round(costMs)} ms` : "—";
+      const action = String(data.action_label || actionLabel(data.action));
+      const provider = String(data.provider || "—");
+      const model = String(data.model || "");
+      const reason = String(data.reason || "");
+
+      return `<div class="kv"><span>结论</span><span>${
+        violation ? '<span class="badge bad">违规</span>' : '<span class="badge ok">未违规</span>'
+      }${data.cached ? ' <span class="badge">命中缓存</span>' : ""}</span></div>
+        <div class="kv"><span>真发出去时</span><span>${escapeHtml(action)}</span></div>
+        <div class="kv"><span>命中事项</span><span>${categoryText}</span></div>
+        <div class="kv"><span>严重度</span><span>${escapeHtml(severityLabel(data.severity))}</span></div>
+        <div class="kv"><span>置信度</span><span class="mono">${escapeHtml(confidenceText)}</span></div>
+        <div class="kv"><span>耗时</span><span class="mono">${escapeHtml(costText)}</span></div>
+        <div class="kv"><span>提供商 / 模型</span><span class="mono">${escapeHtml(
+          model ? `${provider} · ${model}` : provider,
+        )}</span></div>
+        ${reason ? `<div class="hint" style="margin-top: var(--sp-1)">模型理由：${escapeHtml(reason)}</div>` : ""}
+        ${policyHtml(data.policy)}`;
+    }
+
     // ---- 渲染 ----
 
     function render() {
@@ -537,6 +741,7 @@ export default {
       renderDetections();
       renderCensorState();
       renderSummary();
+      renderReview();
     }
 
     function renderList() {

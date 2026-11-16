@@ -9,7 +9,16 @@ export default {
 
     // describe 只用来把 blur / mosaic 这些枚举翻成中文，拿不到也不影响本页
     let labels = { fail_mode: {}, style: {} };
+    // 模型审查的开关 / 提供商 / 失败策略来自 describe().llm（panel/status 里没有这一段）
+    let llm = null;
     let loading = false;
+
+    /** 模型审查失败策略的中文名：后端只给 local / blur / drop 这三个枚举值。 */
+    const LLM_FAIL_ACTION_LABELS = {
+      local: "按本地结论照发",
+      blur: "整张糊",
+      drop: "不发这张",
+    };
 
     root.innerHTML = `
       <div class="page">
@@ -50,6 +59,12 @@ export default {
         </div>
 
         <div class="card">
+          <div class="card-head"><h2>模型审查</h2></div>
+          <div class="defs" id="sLlm"></div>
+          <div class="hint" id="sLlmNote"></div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><h2>打码参数</h2></div>
           <div class="defs" id="sCensor"></div>
         </div>
@@ -81,6 +96,16 @@ export default {
       return labels.style[value] || value || "—";
     }
 
+    /** 提供商：配了 provider_id 就显示它（能查到再补一个模型名），留空就是「当前会话默认」。 */
+    function providerLabel(info) {
+      const id = String((info && info.provider_id) || "");
+      if (!id) return "当前会话默认";
+      const list = info && Array.isArray(info.providers) ? info.providers : [];
+      const hit = list.find((entry) => entry && entry.id === id);
+      const model = hit && hit.model ? ` · ${hit.model}` : "";
+      return `${id}${model}`;
+    }
+
     function render(data) {
       const runtime = data.runtime || {};
       const guard = data.guard || {};
@@ -90,6 +115,13 @@ export default {
       const cache = data.cache || {};
       const sendGuard = data.send_guard || {};
       const enabled = Boolean(guard.enabled);
+      const llmInfo = llm || {};
+      const llmEnabled = Boolean(llmInfo.enabled);
+      // 模型审查计数：这一版的 panel/status 可能还没上报，缺字段按 0 显示（不显示 undefined）
+      const reviewed = Number(stats.reviewed ?? 0) || 0;
+      const blocked = Number(stats.blocked ?? 0) || 0;
+      const llmCountReported = stats.reviewed !== undefined && stats.blocked !== undefined;
+      const policyCount = Array.isArray(llmInfo.categories) ? llmInfo.categories.length : 0;
 
       el("sOffBanner").hidden = enabled;
 
@@ -100,6 +132,9 @@ export default {
         stat("拦下未发", String(stats.dropped || 0), stats.dropped ? "bad" : ""),
         stat("已接管入口", String(guard.entries || 0)),
         stat("审核", enabled ? "开着" : "关闭", enabled ? "ok" : "bad"),
+        stat("模型审查", llmEnabled ? "开着" : "关闭", llmEnabled ? "ok" : ""),
+        stat("送审", String(reviewed)),
+        stat("审查拦下", String(blocked), blocked ? "bad" : ""),
       ].join("");
 
       el("sRuntime").innerHTML = kv([
@@ -164,6 +199,20 @@ export default {
         ["输入尺寸", `<span class="mono">${escapeHtml(String(model.imgsz ?? "—"))}</span>`],
       ]);
 
+      el("sLlm").innerHTML = kv([
+        [
+          "模型审查",
+          llmEnabled ? '<span class="badge ok">已开启</span>' : '<span class="badge warn">已关闭</span>',
+        ],
+        ["提供商", escapeHtml(providerLabel(llmInfo))],
+        ["失败策略", escapeHtml(LLM_FAIL_ACTION_LABELS[llmInfo.fail_action] || llmInfo.fail_action || "—")],
+        ["计数", `送审 ${reviewed} 张 · 拦下 ${blocked} 张`],
+        ["事项策略", policyCount ? `${policyCount} 项，可在「设置」页逐项调整` : "—"],
+      ]);
+      el("sLlmNote").textContent = llmCountReported
+        ? ""
+        : "后端这一版的 panel/status 还没上报模型审查计数（guard.stats.reviewed / blocked），上面的「送审 / 审查拦下」按 0 显示。";
+
       el("sCensor").innerHTML = kv([
         ["样式", escapeHtml(styleLabel(censor.style))],
         ["马赛克块大小", `<span class="mono">${escapeHtml(String(censor.block ?? "—"))}</span>`],
@@ -220,6 +269,7 @@ export default {
             (options.styles || []).map((item) => [item.value, item.label || item.value]),
           ),
         };
+        llm = describe && describe.llm && typeof describe.llm === "object" ? describe.llm : null;
         return refresh(false);
       })
       .catch(() => refresh(false));

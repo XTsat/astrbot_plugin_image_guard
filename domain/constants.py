@@ -325,6 +325,11 @@ __all__ = [
     "DEFAULT_CENSOR_PADDING",
     "DEFAULT_CENSOR_STYLE",
     "DEFAULT_FULL_CENSOR_AREA",
+    "DEFAULT_LLM_CACHE_TTL",
+    "DEFAULT_LLM_FAIL_ACTION",
+    "DEFAULT_LLM_MAX_IMAGES",
+    "DEFAULT_LLM_NOTICE",
+    "DEFAULT_LLM_TIMEOUT",
     "DEFAULT_NSFW_AUTO_DOWNLOAD",
     "DEFAULT_NSFW_IMGSZ",
     "DEFAULT_NSFW_LABELS",
@@ -336,6 +341,17 @@ __all__ = [
     "DEFAULT_SEND_GUARD_NOTICE",
     "DEFAULT_SEND_GUARD_TIMEOUT",
     "IMAGE_MAX_BYTES",
+    "LLM_BLOCKING_CATEGORY",
+    "LLM_CACHE_SIZE",
+    "LLM_CATEGORIES",
+    "LLM_EXTRA_RULES_MAX_CHARS",
+    "LLM_EXTRA_RULES_MAX_LINES",
+    "LLM_FAIL_ACTIONS",
+    "LLM_FAIL_ACTION_LABELS",
+    "LLM_MAX_IMAGES_LIMIT",
+    "LLM_REVIEW_ACTION_LABELS",
+    "LLM_REVIEW_ACTIONS",
+    "LLM_TIMEOUT_RANGE",
     "MAX_CENSOR_BOXES",
     "NSFW_IMGSZ_RANGE",
     "NSFW_MIN_MODEL_BYTES",
@@ -355,3 +371,37 @@ __all__ = [
     "SEND_GUARD_FAIL_MODE_LABELS",
     "SEND_GUARD_FAIL_MODES",
 ]
+
+# ---- LLM 图像审查 ----
+LLM_REVIEW_ACTIONS: Final = ("block", "blur", "pass")
+LLM_REVIEW_ACTION_LABELS: Final = (("block", "不发这张"), ("blur", "整张糊"), ("pass", "放行"))
+LLM_FAIL_ACTIONS: Final = ("local", "blur", "drop")     # local = 按本地检测结论照发
+LLM_FAIL_ACTION_LABELS: Final = (
+    ("local", "按本地结论照发"),
+    ("blur", "整张糊后发出"),
+    ("drop", "不发这张"),
+)
+DEFAULT_LLM_FAIL_ACTION: Final = "local"
+# 违规事项 → 中文名 → 默认动作（顺序即提示词里的展示顺序）
+LLM_CATEGORIES: Final = (
+    ("sexual_explicit", "露骨色情", "blur"),
+    ("sexual_suggestive", "软色情", "pass"),
+    ("minor_sexual", "涉未成年人性化", "block"),
+    ("gore", "血腥猎奇", "block"),
+    ("violence", "暴力虐待", "blur"),
+    ("illegal_goods", "违禁品", "block"),
+    ("privacy", "他人隐私", "block"),
+    ("contact_qr", "引流二维码", "blur"),
+    ("politics", "政治敏感", "pass"),
+    ("other", "其它不当", "pass"),
+)
+LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 命中即 block，优先级最高
+DEFAULT_LLM_TIMEOUT: Final = 30
+LLM_TIMEOUT_RANGE: Final = (5, 120)
+DEFAULT_LLM_MAX_IMAGES: Final = 4
+LLM_MAX_IMAGES_LIMIT: Final = 16
+DEFAULT_LLM_CACHE_TTL: Final = 600
+LLM_CACHE_SIZE: Final = 128
+LLM_EXTRA_RULES_MAX_LINES: Final = 20
+LLM_EXTRA_RULES_MAX_CHARS: Final = 2048
+DEFAULT_LLM_NOTICE: Final = False

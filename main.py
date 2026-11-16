@@ -3,6 +3,9 @@
 这个插件不产出任何图片，它接管 AstrBot 的**发送层**：插件回复、LLM 回复、LLM 主动发图、
 ``context.send_message`` 主动推送（含定时任务与跨会话）都在这里被拦一次。命令层只有一条
 管理指令，真正的审核在 `core/send_guard.py`，包装与还原在 `core/send_hooks.py`。
+
+第二道闸（可选）是模型审查：``core/llm_review.py`` 把整张图交给能看图的模型，按「违规事项」
+决定不发 / 整张糊 / 放行。它默认关闭，关着的时候发送链路与没有这个功能完全一致。
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ try:  # 插件视图 Web API 是可选能力：老版本 AstrBot 没有这个模
 except ImportError:  # pragma: no cover - 只在老版本 AstrBot 上走到
     plugin_web = None
 
+from .core.llm_review import LLMReviewer
 from .core.nsfw import ModelWeights, create_detector, ensure_onnxruntime, onnxruntime_installed
 from .core.panel import PanelService
 from .core.send_guard import ImageSendGuard
@@ -60,6 +64,13 @@ class ImageGuardPlugin(Star):
             auto_download=self.settings.model_auto_download,
         )
         self.detector = self._build_detector()
+        # 第二道闸：模型审查。构造好就套一遍配置，保证「没启用」时状态命令/面板读到的也是真值
+        self.reviewer = LLMReviewer(
+            provider_resolver=self._resolve_review_provider,
+            settings_getter=lambda: self.settings,
+            cache_ttl=lambda: int(self.settings.llm_cache_ttl),
+        )
+        self.reviewer.apply_settings(self.settings)
         self.send_guard = ImageSendGuard(
             self.detector,
             self.temp_root,
@@ -72,6 +83,7 @@ class ImageGuardPlugin(Star):
             block=self.settings.censor_block,
             padding=self.settings.censor_padding,
             full_area=self.settings.censor_full_area,
+            reviewer=self.reviewer,
         )
         self.send_hooks = OutgoingSendHooks(self.send_guard)
         # 运行时状态：权重与 onnxruntime 都是后台准备的，状态命令据此提示用户
@@ -94,7 +106,30 @@ class ImageGuardPlugin(Star):
                 "version": PLUGIN_VERSION,
             },
             config_getter=lambda: self.config,
+            providers_getter=self._review_provider_options,
         )
+        self.panel.set_reviewer(self.reviewer)
+
+    async def _resolve_review_provider(self, provider_id: str | None = None) -> Any | None:
+        """模型审查用哪个 provider：配置指定了就用它，留空就用当前会话的对话模型。
+
+        拿不到就返回 ``None``（审查会按 ``llm.fail_action`` 兜底），绝不在这里抛异常。
+        """
+        try:
+            if provider_id:
+                return self.context.get_provider_by_id(str(provider_id))
+            return await self.context.get_using_provider_async()
+        except Exception as exc:  # 提供商被删/类型不对/管理器未就绪
+            logger.warning(f"[{PLUGIN_NAME}] 取模型审查用的提供商失败: {exc}")
+            return None
+
+    def _review_provider_options(self) -> list[Any]:
+        """面板「模型审查」页的提供商下拉数据源（只读清单，不做能力判断）。"""
+        try:
+            return list(self.context.get_all_providers() or [])
+        except Exception as exc:
+            logger.warning(f"[{PLUGIN_NAME}] 取提供商清单失败: {exc}")
+            return []
 
     def _build_detector(self):
         return create_detector(
@@ -254,6 +289,7 @@ class ImageGuardPlugin(Star):
         self.settings = Settings.from_config(self.config)
         # 先换审核参数：即使后面重建检测器失败，样式/开关这些也已经生效
         self.send_guard.apply_settings(self.settings)
+        self.reviewer.apply_settings(self.settings)
 
         model_changed = (
             self.settings.model_preset,
@@ -339,6 +375,12 @@ class ImageGuardPlugin(Star):
                 self.api_panel_censor,
                 ["POST"],
                 "插件面板：按框打码并返回 data URL 预览",
+            ),
+            (
+                f"/{PLUGIN_NAME}/panel/review",
+                self.api_panel_review,
+                ["POST"],
+                "插件面板：对这张图跑一次模型审查",
             ),
             (
                 f"/{PLUGIN_NAME}/panel/download",
@@ -493,6 +535,15 @@ class ImageGuardPlugin(Star):
 
         return await self._panel_guard(run)
 
+    async def api_panel_review(self) -> Any:
+        """对暂存图跑一次模型审查（测试工具：开关关着也能试跑）。"""
+
+        async def run() -> dict[str, Any]:
+            payload = await self._panel_payload()
+            return await self.panel.review(payload.get("image_id"))
+
+        return await self._panel_guard(run)
+
     async def api_panel_download(self) -> Any:
         """把该图最近一次打码产物当文件发出去（页面走 bridge.download）。"""
         if plugin_web is None:
@@ -624,7 +675,22 @@ class ImageGuardPlugin(Star):
             f"外扩 {self.settings.censor_padding} / 整张阈值 {self.settings.censor_full_area}",
             f"统计：通过 {self.send_guard.stats.passed}｜打码 {self.send_guard.stats.censored}｜"
             f"失败 {self.send_guard.stats.failed}｜拦下 {self.send_guard.stats.dropped}",
+            f"模型审查：{'开' if self.settings.llm_enable else '关'}｜"
+            f"提供商 {self.settings.llm_provider_id or '当前会话默认'}"
+            f"（{self.settings.llm_model or '默认模型'}）"
+            f"｜超时 {self.settings.llm_timeout}s｜失败策略 {self.settings.llm_fail_action}",
+            f"模型审查计数：审查 {self.reviewer.stats.reviewed}"
+            f"｜拦下 {self.reviewer.stats.blocked}"
+            f"｜整张糊 {self.reviewer.stats.blurred}"
+            f"｜放行 {self.reviewer.stats.passed}"
+            f"｜失败 {self.reviewer.stats.failed}"
+            f"｜缓存命中 {self.reviewer.stats.cached}",
         ]
+        if not self.settings.llm_enable:
+            lines.append(
+                "提示：要开模型审查，在插件配置的「模型审查」里打开总开关，"
+                "并选一个支持图像输入的提供商（图片会上传给它）"
+            )
         if not onnxruntime_installed():
             lines.append("提示：还缺检测运行时 onnxruntime，插件会尝试自动安装")
         yield event.plain_result("\n".join(lines))

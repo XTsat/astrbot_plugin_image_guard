@@ -42,6 +42,10 @@ from ..domain.constants import (
     CENSOR_STYLE_LABELS,
     CENSOR_STYLES,
     DEFAULT_CENSOR_STYLE,
+    LLM_CATEGORIES,
+    LLM_FAIL_ACTION_LABELS,
+    LLM_REVIEW_ACTION_LABELS,
+    LLM_REVIEW_ACTIONS,
     MAX_CENSOR_BOXES,
     NSFW_MIN_MODEL_BYTES,
     NSFW_MODEL_PRESETS,
@@ -58,6 +62,7 @@ from ..domain.constants import (
     SEND_GUARD_FAIL_MODES,
 )
 from ..domain.errors import PanelError
+from .llm_review import LLMReviewer, decision_for, provider_meta
 from .nsfw import ModelWeights, censor_cover, onnxruntime_installed
 
 if TYPE_CHECKING:
@@ -145,6 +150,8 @@ class PanelService:
         detector_factory: Callable[[str, float, int], Detector],
         plugin_meta: Mapping[str, Any],
         config_getter: Callable[[], Mapping[str, Any]] | None = None,
+        reviewer: LLMReviewer | None = None,
+        providers_getter: Callable[[], Any] | None = None,
     ) -> None:
         self._temp_dir = Path(temp_root) / "panel"
         self._models_dir = Path(models_dir)
@@ -156,6 +163,10 @@ class PanelService:
         self._detector_factory = detector_factory
         self._plugin_meta = dict(plugin_meta or {})
         self._config_getter = config_getter
+        # 模型审查：主类在 __init__ 末尾 set_reviewer 接上；表单里的提供商清单靠注入的 callable
+        # （面板不 import context 类型，也不知道 provider 长什么样）
+        self._reviewer = reviewer
+        self._providers_getter = providers_getter
         # 暂存表：OrderedDict 的头部就是「最久没用过」的那张，满了先淘汰它
         self._images: OrderedDict[str, PanelImage] = OrderedDict()
         self._images_lock = threading.Lock()
@@ -177,6 +188,10 @@ class PanelService:
     def temp_dir(self) -> Path:
         """面板暂存目录（状态页展示用）。"""
         return self._temp_dir
+
+    def set_reviewer(self, reviewer: LLMReviewer | None) -> None:
+        """接上模型审查对象（主类构造完面板后调；没有就是「这版没接上」）。"""
+        self._reviewer = reviewer
 
     # ---- 首屏元信息 ----
 
@@ -218,6 +233,7 @@ class PanelService:
                 "padding": settings.censor_padding,
                 "full_area": settings.censor_full_area,
             },
+            "llm": self._review_info(settings),
             "options": {
                 "styles": [
                     {"value": value, "label": label} for value, label in CENSOR_STYLE_LABELS
@@ -584,6 +600,136 @@ class PanelService:
             stale.unlink(missing_ok=True)
         return True, coverage, target
 
+    # ---- 模型审查 ----
+
+    async def review(self, image_id: Any) -> dict[str, Any]:
+        """对一张暂存图跑一次模型审查，并给出「按当前策略会怎么处理」。
+
+        面板是测试工具：``llm.enable=false`` 也允许试跑（页面要能在打开开关前先验模型能不能
+        看图）；只有**一个 provider 都拿不到**时才 ``skipped=true``，因为那种情况下不是「策略
+        关着」而是「根本没法审」。审查失败（超时/报错/解析不出来）按 ``llm.fail_action``
+        换算成面板要展示的动作，``local`` 显示为 ``pass``（照本地结论走）。
+        """
+        item = self._require_image(image_id)
+        settings = self._settings_snapshot()
+        reviewer = self._reviewer
+        policy = reviewer.policy if reviewer is not None else _llm_policy(settings)
+        fail_action = (
+            reviewer.fail_action
+            if reviewer is not None
+            else _coerce_fail_action(settings.llm_fail_action)
+        )
+        payload: dict[str, Any] = {
+            "image_id": item.id,
+            "skipped": False,
+            "reason_if_skipped": "",
+            "violation": False,
+            "categories": [],
+            "severity": "",
+            "reason": "",
+            "confidence": 0.0,
+            "failed": False,
+            "error": "",
+            "cached": False,
+            "cost_ms": 0,
+            "policy": policy,
+            "action": "pass",
+            "action_label": _action_label("pass"),
+            "fail_action_label": _fail_action_text(fail_action),
+            "provider": str(settings.llm_provider_id or ""),
+            "model": str(settings.llm_model or ""),
+        }
+
+        if reviewer is None:
+            skipped_reason = "模型审查未就绪（重载插件后再试）"
+            # skipped 表达「根本没跑」，不要同时置 failed（两者语义不同，页面据此二选一展示）
+            payload.update(
+                skipped=True,
+                reason_if_skipped=skipped_reason,
+                error=skipped_reason,
+            )
+            return payload
+
+        if await reviewer.resolve_provider() is None:
+            skipped_reason = "没有可用的多模态模型（检查「模型审查」页选择的提供商）"
+            action = _fail_action_equivalent(fail_action)
+            payload.update(
+                skipped=True,
+                reason_if_skipped=skipped_reason,
+                error=skipped_reason,
+                reason=f"{skipped_reason}；真发出去时按「{_fail_action_text(fail_action)}」处理",
+                action=action,
+                action_label=_action_label(action),
+            )
+            return payload
+
+        verdict = await reviewer.review(item.path)
+        used = reviewer.last_provider
+        payload.update(
+            violation=bool(verdict.violation),
+            categories=list(verdict.categories),
+            severity=verdict.severity,
+            reason=verdict.reason,
+            confidence=round(float(verdict.confidence), 3),
+            failed=bool(verdict.failed),
+            error=verdict.error,
+            cached=bool(verdict.cached),
+            cost_ms=int(verdict.cost_ms),
+            provider=used.get("id") or payload["provider"],
+            model=used.get("model") or payload["model"],
+        )
+        if verdict.failed:
+            action = _fail_action_equivalent(fail_action)
+            payload["reason"] = (
+                f"{verdict.error or '审查没跑成'}；真发出去时按"
+                f"「{_fail_action_text(fail_action)}」处理"
+            )
+        else:
+            action = decision_for(verdict, policy)
+        payload["action"] = action
+        payload["action_label"] = _action_label(action)
+        return payload
+
+    def _review_info(self, settings: Settings) -> dict[str, Any]:
+        """「模型审查」组的只读快照：开关、提供商、可选提供商、失败策略、策略表。"""
+        reviewer = self._reviewer
+        policy = reviewer.policy if reviewer is not None else _llm_policy(settings)
+        fail_action = (
+            reviewer.fail_action
+            if reviewer is not None
+            else _coerce_fail_action(settings.llm_fail_action)
+        )
+        return {
+            "enabled": bool(settings.llm_enable),
+            "provider_id": str(settings.llm_provider_id or ""),
+            "providers": self._provider_options(),
+            "fail_action": fail_action,
+            "fail_action_label": _fail_action_text(fail_action),
+            "stats": _review_stats(reviewer),
+            "policy": policy,
+            "categories": [
+                {"key": key, "label": label, "action": policy.get(key, action)}
+                for key, label, action in LLM_CATEGORIES
+            ],
+        }
+
+    def _provider_options(self) -> list[dict[str, str]]:
+        """可选提供商清单（页面用它填下拉框）；拿不到就空表，不抛异常。"""
+        getter = self._providers_getter
+        if getter is None:
+            return []
+        try:
+            providers = list(getter() or [])
+        except Exception as exc:  # provider_manager 还没就绪时可能抛
+            logger.warning(f"[{PLUGIN_NAME}] 面板列提供商失败: {exc}")
+            return []
+        options: list[dict[str, str]] = []
+        for provider in providers[:20]:
+            info = provider_meta(provider)
+            if info.get("id"):
+                options.append(info)
+        return options
+
     # ---- 模型 ----
 
     def models(self) -> dict[str, Any]:
@@ -889,6 +1035,8 @@ class PanelService:
                 "censored": int(getattr(stats, "censored", 0) or 0),
                 "failed": int(getattr(stats, "failed", 0) or 0),
                 "dropped": int(getattr(stats, "dropped", 0) or 0),
+                "reviewed": int(getattr(stats, "reviewed", 0) or 0),
+                "blocked": int(getattr(stats, "blocked", 0) or 0),
             },
             # 契约要求最多列 20 条：接管面可能很大，状态页不需要全量
             "classes": [{"name": name, "on": True} for name in names[:20]],
@@ -939,6 +1087,15 @@ class PanelService:
         for entry in entries:
             found = _lookup(values, entry["path"])
             entry["value"] = entry["default"] if found is _MISSING else found
+            if entry["path"] == "llm.provider_id":
+                # 提供商只能是运行时才知道的清单：schema 里没有 options，这里现填，
+                # 免得用户手打 id 打错（空值 = 用当前会话的模型）
+                providers = self._provider_options()
+                if providers:
+                    entry["options"] = [""] + [item["id"] for item in providers]
+                    entry["labels"] = ["当前会话默认"] + [
+                        item.get("model") or item["id"] for item in providers
+                    ]
         return {"schema": entries, "applied": False}
 
     def save_settings(self, values: Any) -> dict[str, Any]:
@@ -1122,6 +1279,55 @@ class PanelService:
 
 
 # ---- 模块级工具 ----
+
+
+def _review_stats(reviewer: Any) -> dict[str, int]:
+    """模型审查自身的六个计数；没有审查对象时全 0。"""
+    stats = getattr(reviewer, "stats", None)
+    return {
+        name: int(getattr(stats, name, 0) or 0)
+        for name in ("reviewed", "blocked", "blurred", "passed", "failed", "cached")
+    }
+
+
+def _llm_policy(settings: Settings) -> dict[str, str]:
+    """配置快照里的策略表收敛成完整形状（10 个事项各有一个合法动作）。"""
+    policy = {key: action for key, _label, action in LLM_CATEGORIES}
+    for key, action in dict(settings.llm_policy or {}).items():
+        if key in policy and action in LLM_REVIEW_ACTIONS:
+            policy[key] = action
+    return policy
+
+
+def _coerce_fail_action(value: Any) -> str:
+    """失败策略只认 local / blur / drop，别的值一律当 local（按本地结论照发）。"""
+    text = str(value or "").strip().lower()
+    return text if text in ("local", "blur", "drop") else "local"
+
+
+def _fail_action_equivalent(action: str) -> str:
+    """把 ``llm.fail_action`` 换算成面板要展示的动作：local 等价于 pass（照本地结论走）。"""
+    if action == "blur":
+        return "blur"
+    if action == "drop":
+        return "block"
+    return "pass"
+
+
+def _fail_action_text(action: str) -> str:
+    """失败策略的中文说明（与设置页下拉同源），拼进面板的 reason 里。"""
+    for value, label in LLM_FAIL_ACTION_LABELS:
+        if value == action:
+            return label
+    return LLM_FAIL_ACTION_LABELS[0][1]
+
+
+def _action_label(action: str) -> str:
+    """动作的中文名（与配置页下拉的文案保持一致）。"""
+    for value, label in LLM_REVIEW_ACTION_LABELS:
+        if value == action:
+            return label
+    return action
 
 
 def _progress_snapshot(
