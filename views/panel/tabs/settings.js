@@ -14,6 +14,8 @@ export default {
       "": "基础",
       censor: "打码",
       model: "模型与检测",
+      llm: "模型审查",
+      "llm.policy": "违规事项与动作",
     };
 
     root.innerHTML = `
@@ -35,24 +37,43 @@ export default {
 
     const container = root.querySelector("#cfgGroups");
 
+    /**
+     * 分组：顶层 key 一张卡。后端把嵌套的 object 摊成 `父.子`（例如 `llm.policy`），
+     * 这类子分组并进父卡、在卡里折成一个 <details>——llm 组 19 项平铺太长。
+     */
     function splitGroups(schema) {
       const order = [];
       const map = new Map();
       for (const item of schema || []) {
         const key = item.group || "";
-        if (!map.has(key)) {
-          map.set(key, []);
-          order.push(key);
+        const dot = key.lastIndexOf(".");
+        const parent = dot > 0 ? key.slice(0, dot) : key;
+        if (!map.has(parent)) {
+          map.set(parent, { items: [], subs: [] });
+          order.push(parent);
         }
-        map.get(key).push(item);
+        const bucket = map.get(parent);
+        if (dot > 0) {
+          let sub = bucket.subs.find((entry) => entry.key === key);
+          if (!sub) {
+            sub = { key, items: [] };
+            bucket.subs.push(sub);
+          }
+          sub.items.push(item);
+        } else {
+          bucket.items.push(item);
+        }
       }
       // 顶层项在前，其余按后端给的顺序
       order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
-      return order.map((key) => ({ key, items: map.get(key) }));
+      return order.map((key) => ({ key, items: map.get(key).items, subs: map.get(key).subs }));
     }
 
+    const labelOf = (key) => GROUP_LABELS[key] ?? key;
+
     function placeholderOf(item) {
-      if (item.default === undefined || item.default === null) return "";
+      // 空串默认值没有信息量，别渲染成「默认 」这种半截提示
+      if (item.default === undefined || item.default === null || item.default === "") return "";
       return `默认 ${item.default}`;
     }
 
@@ -81,6 +102,14 @@ export default {
         return `<select id="${id}" ${key}>${body}</select>`;
       }
 
+      // 多行文本（例如模型审查的「追加的自定义约束」）：按字符串回填，不做任何解析
+      if (type === "text") {
+        const value = item.value === undefined || item.value === null ? "" : String(item.value);
+        return `<textarea id="${id}" ${key} rows="3" placeholder="${escapeHtml(
+          placeholderOf(item),
+        )}">${escapeHtml(value)}</textarea>`;
+      }
+
       if (type === "int" || type === "float") {
         const step = (item.slider && item.slider.step) || (type === "float" ? 0.01 : 1);
         const value = item.value === undefined || item.value === null ? "" : item.value;
@@ -105,6 +134,18 @@ export default {
       )}" placeholder="${escapeHtml(placeholderOf(item))}" />`;
     }
 
+    /** 一行表单：标签列 + 控件列 + 说明列（三列都落在栅格上）。 */
+    function rowOf(item) {
+      return `<div class="form-row">
+        <div class="label">
+          <b>${escapeHtml(item.description || item.path)}</b>
+          <span class="key">${escapeHtml(item.path)}</span>
+        </div>
+        <div class="control">${control(item)}</div>
+        <div class="help">${item.hint ? escapeHtml(item.hint) : ""}</div>
+      </div>`;
+    }
+
     function render() {
       const groups = splitGroups(state.schema);
       state.byPath = new Map(state.schema.map((item) => [item.path, item]));
@@ -116,25 +157,24 @@ export default {
 
       container.innerHTML = groups
         .map((group) => {
-          const rows = group.items
-            .map((item) => {
-              return `<div class="form-row">
-                <div class="label">
-                  <b>${escapeHtml(item.description || item.path)}</b>
-                  <span class="key">${escapeHtml(item.path)}</span>
-                </div>
-                <div class="control">${control(item)}</div>
-                <div class="help">${item.hint ? escapeHtml(item.hint) : ""}</div>
-              </div>`;
-            })
+          const rows = group.items.map(rowOf).join("");
+          // 子分组（llm.policy 这类）收进卡片里的 <details>，默认折叠
+          const subs = group.subs
+            .map(
+              (sub) => `<details class="collapse" style="margin-top: var(--sp-3)">
+                <summary>${escapeHtml(labelOf(sub.key))}（${sub.items.length} 项）</summary>
+                <div class="collapse-body form-rows">${sub.items.map(rowOf).join("")}</div>
+              </details>`,
+            )
             .join("");
-          const label = GROUP_LABELS[group.key] ?? group.key;
+          const total = group.items.length + group.subs.reduce((sum, sub) => sum + sub.items.length, 0);
           return `<div class="card">
             <div class="card-head">
-              <h2>${escapeHtml(label)}</h2>
-              <span class="muted-line">${group.items.length} 项</span>
+              <h2>${escapeHtml(labelOf(group.key))}</h2>
+              <span class="muted-line">${total} 项</span>
             </div>
             <div class="form-rows">${rows}</div>
+            ${subs}
           </div>`;
         })
         .join("");

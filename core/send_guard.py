@@ -9,6 +9,11 @@
 - 产物留够时间：协议端取图是异步的，发完就删会让适配器拿到 404；
 - 失败有策略：检测跑不起来时按 ``fail_mode`` 处理，绝不默默把未审核的图放出去；
 - 同步推理扔线程：一条消息有几张图就要跑几次推理，串行 + 超时，别把发送链路拖死。
+
+除了本地检测，这里还接了一道**可选的**模型审查（:mod:`core.llm_review`）：读完原图字节、
+算完内容哈希之后先问模型「这张图违不违规」，按 ``llm.policy`` 决定整张拦下 / 整张糊 /
+继续走本地检测。两条路径互不替代——模型判 pass 的图照旧过本地检测，模型没开的时候
+整条链路与没有这个功能完全一致（同样的日志、同样的缓存、同样的耗时）。
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from ..domain.constants import (
     SEND_GUARD_MAX_NODE_DEPTH,
     SEND_GUARD_TRUSTED_LIMIT,
 )
+from .llm_review import LLMReviewer, decision_for
 from .nsfw import Detector, censor_cover, censor_full_image
 
 if TYPE_CHECKING:
@@ -62,6 +68,8 @@ _SUFFIX_BY_MAGIC = (
     (b"BM", ".bmp"),
 )
 _IMAGE_MAGICS = (b"\x89PNG", b"GIF8", b"RIFF", b"BM")
+# 模型给的理由进日志前截断：理由可能很长，也可能带换行
+_LOG_REASON_LIMIT = 80
 
 
 def _suffix_for(data: bytes) -> str:
@@ -145,6 +153,17 @@ class GuardStats:
     censored: int = 0
     failed: int = 0
     dropped: int = 0
+    # 模型审查：送审了几张、被它拦下几张（``censored`` 只统计本地局部打码）
+    reviewed: int = 0
+    blocked: int = 0
+
+
+def _umo_of(event: Any) -> str:
+    """取会话来源，只给日志用（事件对象可能不完整，取不到就当空）。"""
+    try:
+        return str(getattr(event, "unified_msg_origin", "") or "")
+    except Exception:
+        return ""
 
 
 def _platform_of(event: Any) -> str:
@@ -171,6 +190,7 @@ class ImageSendGuard:
         block: int = DEFAULT_CENSOR_BLOCK,
         padding: int = DEFAULT_CENSOR_PADDING,
         full_area: float = DEFAULT_FULL_CENSOR_AREA,
+        reviewer: LLMReviewer | None = None,
     ) -> None:
         self._detector = detector
         self._dir = Path(temp_root) / "guard"
@@ -188,6 +208,9 @@ class ImageSendGuard:
         self._cache: OrderedDict[str, _Cached] = OrderedDict()
         self._trusted: set[str] = set()  # 已处理/已审核过的图，免二次打码
         self._fail_logged = False
+        # 模型审查：可选依赖，None / 未启用时整条链路与没有这个功能完全一致
+        self._reviewer = reviewer
+        self._review_failed_logged = False
         self._last_cleanup = 0.0
         self.stats = GuardStats()
 
@@ -203,6 +226,16 @@ class ImageSendGuard:
         """运行时依赖或权重刚就绪时换上新检测器（旧的是「不可用」占位器）。"""
         self._detector = detector
         self._fail_logged = False
+
+    def set_reviewer(self, reviewer: LLMReviewer | None) -> None:
+        """接上模型审查对象；传 ``None`` 就是关掉这道闸（配置关 / 这版没接上）。"""
+        self._reviewer = reviewer
+        self._review_failed_logged = False
+        if reviewer is not None:
+            logger.info(
+                f"[{PLUGIN_NAME}] 模型审查已接入：{'开' if reviewer.enabled else '关'}｜"
+                f"失败策略 {reviewer.fail_action}"
+            )
 
     def apply_settings(self, settings: Settings) -> None:
         """把新的配置快照热套到这个实例上（面板「设置」页保存后不必重载插件）。
@@ -228,6 +261,7 @@ class ImageSendGuard:
         self._full_area = float(settings.censor_full_area)
         # 配置换过一轮，下次失败要重新提示一遍
         self._fail_logged = False
+        self._review_failed_logged = False
         logger.info(
             f"[{PLUGIN_NAME}] 配置热更新：{'开' if self._enabled else '关'}｜"
             f"失败策略 {self._fail_mode}｜样式 {self._style}"
@@ -255,7 +289,9 @@ class ImageSendGuard:
             return message
         self._maybe_cleanup()
         try:
-            new_chain = await self._walk(chain, platform=_platform_of(event))
+            new_chain = await self._walk(
+                chain, platform=_platform_of(event), umo=_umo_of(event)
+            )
         except Exception as exc:
             # 审核内部出错不能把别人的正常消息吞掉：这次按原样发出，但必须留痕
             logger.warning(f"[{PLUGIN_NAME}] 出图审核异常，这条消息按原样发送: {exc}")
@@ -266,14 +302,17 @@ class ImageSendGuard:
         return message
 
     async def _walk(
-        self, components: list[Any], *, platform: str, depth: int = 0
+        self, components: list[Any], *, platform: str, umo: str = "", depth: int = 0
     ) -> list[Any]:
         out: list[Any] = []
         index = 0
         dropped = 0
+        review_blocked = 0
         for comp in components:
             if isinstance(comp, Nodes):
-                node_chain = await self._walk(comp.nodes, platform=platform, depth=depth + 1)
+                node_chain = await self._walk(
+                    comp.nodes, platform=platform, umo=umo, depth=depth + 1
+                )
                 comp.nodes = [node for node in node_chain if isinstance(node, Node)]
                 out.append(comp)
                 continue
@@ -281,7 +320,7 @@ class ImageSendGuard:
                 content = getattr(comp, "content", None)
                 if isinstance(content, list) and depth < SEND_GUARD_MAX_NODE_DEPTH:
                     comp.content = await self._walk(
-                        content, platform=platform, depth=depth + 1
+                        content, platform=platform, umo=umo, depth=depth + 1
                     )
                 out.append(comp)
                 continue
@@ -290,43 +329,74 @@ class ImageSendGuard:
                 continue
             index += 1
             # 合并转发里也可能塞 Node，Nodes.nodes 的元素类型在个别实现里不严格
-            kept = await self._process_image(comp, index=index, platform=platform)
+            kept, drop_kind = await self._process_image(
+                comp, index=index, platform=platform, umo=umo
+            )
             if kept is None:
-                dropped += 1
+                if drop_kind == "review":
+                    review_blocked += 1
+                else:
+                    dropped += 1
                 continue
             out.append(kept)
         if dropped and self._notice:
             out.append(Plain(f"⚠️ 有 {dropped} 张图片未通过审核，已拦下"))
+        # 模型审查的提示是独立开关（llm.notice），不带类别细节，避免教人绕过
+        if review_blocked and self._reviewer is not None and self._reviewer.notice:
+            out.append(Plain(f"⚠️ 有 {review_blocked} 张图片未通过模型审查，已拦下"))
         return out
 
     async def _process_image(
-        self, comp: ImageComp, *, index: int, platform: str
-    ) -> Any | None:
+        self, comp: ImageComp, *, index: int, platform: str, umo: str = ""
+    ) -> tuple[Any | None, str]:
+        """审核一张图。
+
+        Returns:
+            tuple: ``(结果, 丢弃来源)``。结果为 ``None`` 表示这张图不再发出，丢弃来源是
+            ``""``（没丢）/ ``"local"``（本地审核拦下）/ ``"review"``（模型审查拦下）——
+            两种拦下在提示语上是分开的开关，所以要能区分。
+        """
         path = str(getattr(comp, "path", "") or "")
         if path and self._is_trusted(path):
-            return comp
+            return comp, ""
 
         data = await self._read_bytes(comp)
         if not data:
-            return await self._on_failure(comp, "取不到图片内容", platform=platform)
+            return (
+                await self._on_failure(comp, "取不到图片内容", platform=platform),
+                "local",
+            )
 
         key = hashlib.sha256(data).hexdigest()
         if self._is_trusted(key):
-            return comp
+            return comp, ""
+
+        # 第二道闸：模型审查。必须在看本地检测缓存之前——审查结论按图缓存，与本地缓存各自独立。
+        handled, reviewed = await self._review_image(
+            data=data, key=key, index=index, platform=platform, umo=umo
+        )
+        if handled:
+            return reviewed, "review" if reviewed is None else ""
 
         entry = self._cache.get(key)
         if entry is None:
             if self._max_images and index > self._max_images:
-                return await self._on_failure(
-                    comp, "单条消息图片数超过上限", platform=platform, data=data, key=key
+                return (
+                    await self._on_failure(
+                        comp, "单条消息图片数超过上限", platform=platform, data=data, key=key
+                    ),
+                    "local",
                 )
             entry = await self._guard_once(key, data)
             self._remember(key, entry)
 
         if entry.failed:
             self.stats.failed += 1
-            return await self._on_failure(
-                comp, "检测没跑成", platform=platform, data=data, key=key
+            return (
+                await self._on_failure(
+                    comp, "检测没跑成", platform=platform, data=data, key=key
+                ),
+                "local",
             )
         if entry.censored and entry.path is not None:
             self.stats.censored += 1
@@ -335,10 +405,126 @@ class ImageSendGuard:
                 f"[{PLUGIN_NAME}] 出图审核：糊掉 1 张图"
                 f"{f'（平台 {platform}）' if platform else ''}，产物 {entry.path.name}"
             )
-            return ImageComp.fromFileSystem(str(entry.path))
+            return ImageComp.fromFileSystem(str(entry.path)), ""
         self.stats.passed += 1
         logger.debug(f"[{PLUGIN_NAME}] 出图审核：这张图没有检出裸露部位，原图发送")
-        return comp
+        return comp, ""
+
+    # ---- 第二道闸：模型审查 ----
+
+    async def _review_image(
+        self,
+        *,
+        data: bytes,
+        key: str,
+        index: int,
+        platform: str,
+        umo: str = "",
+    ) -> tuple[bool, Any | None]:
+        """先问一次多模态模型。返回 ``(是否已有结论, 结论组件)``。
+
+        ``(False, None)`` 表示「继续走本地检测」——包括没启用、超出送审上限、模型判 pass、
+        以及失败后按 ``local`` 兜底这四种情形。
+        """
+        reviewer = self._reviewer
+        if reviewer is None or not reviewer.enabled:
+            return False, None
+        limit = reviewer.max_images
+        if limit and index > limit:
+            logger.debug(
+                f"[{PLUGIN_NAME}] 模型审查：单条消息第 {index} 张超过送审上限 {limit}，"
+                "这张只走本地检测"
+            )
+            return False, None
+
+        source = self._write_review_source(key, data)
+        if source is None:
+            return False, None
+        try:
+            # text_chat 本身是 async，直接在这个事件循环里 await，不需要 to_thread
+            verdict = await reviewer.review(source, umo=umo or None)
+        except Exception as exc:  # review() 承诺不抛，这里只是双保险
+            logger.warning(f"[{PLUGIN_NAME}] 模型审查异常，这张只走本地检测: {exc}")
+            return False, None
+        finally:
+            source.unlink(missing_ok=True)
+
+        self.stats.reviewed += 1
+        where = f"，平台 {platform}" if platform else ""
+        if verdict.failed:
+            return await self._on_review_failure(
+                reviewer, verdict.error, data=data, key=key, where=where
+            )
+
+        action = decision_for(verdict, reviewer.policy)
+        if action == "block":
+            self.stats.blocked += 1
+            logger.warning(
+                f"[{PLUGIN_NAME}] 模型审查拦下一张图片（"
+                f"{'、'.join(verdict.categories) or '未分类'}｜{verdict.severity}{where}）："
+                f"{verdict.reason[:_LOG_REASON_LIMIT]}"
+            )
+            return True, None
+        if action == "blur":
+            return True, await self._blur_whole(
+                key, data, reason="模型审查判违规，整张打码后发出"
+            )
+        logger.debug(
+            f"[{PLUGIN_NAME}] 模型审查放行（{'、'.join(verdict.categories) or '无命中'}），"
+            "继续本地检测"
+        )
+        return False, None
+
+    async def _on_review_failure(
+        self,
+        reviewer: LLMReviewer,
+        error: str,
+        *,
+        data: bytes,
+        key: str,
+        where: str = "",
+    ) -> tuple[bool, Any | None]:
+        """模型审查没跑成：按 ``llm.fail_action`` 决定照发 / 整张糊 / 拦下。"""
+        fail_action = reviewer.fail_action
+        if not self._review_failed_logged:
+            self._review_failed_logged = True
+            logger.warning(
+                f"[{PLUGIN_NAME}] ⚠️ 模型审查没跑成（{error or '未知原因'}），"
+                f"按「{fail_action}」处理；检查「模型审查 → 提供商」是否支持图像输入，"
+                "或调大超时"
+            )
+        if fail_action == "drop":
+            self.stats.blocked += 1
+            logger.warning(f"[{PLUGIN_NAME}] 模型审查失败，这张图片按配置拦下{where}")
+            return True, None
+        if fail_action == "blur":
+            return True, await self._blur_whole(
+                key, data, reason=f"模型审查没跑成（{error}），整张打码后发出"
+            )
+        logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），这张按本地检测结论处理")
+        return False, None
+
+    async def _blur_whole(self, key: str, data: bytes, *, reason: str) -> Any | None:
+        """整张糊一张图（模型审查的 blur 结论用它，糊完不再跑本地检测）。"""
+        entry = await asyncio.to_thread(self._blur_sync, key, data)
+        if entry is None or entry.path is None:
+            self.stats.blocked += 1
+            logger.warning(f"[{PLUGIN_NAME}] {reason}，但整张打码失败，这张拦下")
+            return None
+        self._trusted.add(str(entry.path))
+        logger.info(f"[{PLUGIN_NAME}] {reason}（产物 {entry.path.name}）")
+        return ImageComp.fromFileSystem(str(entry.path))
+
+    def _write_review_source(self, key: str, data: bytes) -> Path | None:
+        """把**打码前**的原始字节落到临时文件：``text_chat`` 只吃路径/URI，不吃 bytes。"""
+        try:
+            self._prepare_dir()
+            path = self._dir / f"{key[:16]}-review{_suffix_for(data)}"
+            path.write_bytes(data)
+            return path
+        except OSError as exc:
+            logger.debug(f"[{PLUGIN_NAME}] 模型审查：写临时图失败，这张只走本地检测: {exc}")
+            return None
 
     async def _guard_once(self, key: str, data: bytes) -> _Cached:
         """同一张图在同一时刻只跑一次推理：并发来的调用共享同一个 future。"""
@@ -496,6 +682,7 @@ class ImageSendGuard:
             f"失败策略 {self._fail_mode}",
             f"本次已通过 {self.stats.passed} / 打码 {self.stats.censored} / "
             f"失败 {self.stats.failed} / 拦下 {self.stats.dropped}",
+            f"模型审查 {self.stats.reviewed} 张（拦下 {self.stats.blocked}）",
         ]
         return "，".join(parts)
 

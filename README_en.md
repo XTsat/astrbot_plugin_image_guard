@@ -15,8 +15,10 @@
 - **A fallback whenever the check fails**: if detection is unavailable, times out or the image cannot be fetched, your chosen policy applies — cover the whole image and send it (default), drop that image, or send the original; a broken check never turns into an unchecked image on the wire
 - **The same image is never covered twice**: a picture repeated within one message is checked once and covered once, so it does not get progressively darker
 - **An optional note when images are dropped**: with the notice option (`notice`) on, the affected message gains one line: "有 N 张图片未通过审核，已拦下"
-- **Detection stays on your machine**: images are never uploaded to a third party
+- **Local detection stays on your machine**: NSFW detection runs entirely locally; images only leave your machine once you turn on model review
 - **Check it any time**: `/图审状态` shows whether it is active, how many send entry points it has taken over, the failure policy, the model preset and whether the weights are in place
+- **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights, runtime status and every setting live there too
+- **Optional model review**: when enabled, every image is also judged by a vision-capable model, and handled per specific category (do not send it / cover the whole image / pass it) — a separate path from spot-censoring nudity
 
 ### First time you turn it on
 
@@ -27,6 +29,19 @@ It works right after installation and starts **off**, so switch on Image guard (
 | Command | Permission | Description |
 |---------|------------|-------------|
 | `/图审状态` (alias `/出图审核状态`) | Admin | Show whether checking is active, how many send entry points it has taken over, the failure policy, the model preset and whether the weights are in place |
+
+## Panel
+
+Open “Image Guard Panel” from the plugin detail page in the WebUI. Four tabs:
+
+| Tab | What it does |
+|-----|--------------|
+| Test | Drop / click / paste an image to see the explicit score, the detected boxes and the censor result; change style, block size, padding and the full-image threshold to re-censor on the spot; download the censored file; try a single model-review run |
+| Weights | Licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
+| Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, temporary storage usage |
+| Settings | A graphical form over the same options as below; saving takes effect immediately, no plugin reload needed |
+
+The panel works even when the guard is off, so you can try detection and censoring before enabling it.
 
 ## Configuration
 
@@ -78,10 +93,48 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 
 </details>
 
+### Model review (`llm`)
+
+<details>
+<summary>Model review (9 options + 10 violation categories)</summary>
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| Model review · 模型审查 (`llm.enable`) | bool | off | Judge every image with a vision-capable model before sending. **Images are uploaded to the provider you pick** (local or self-hosted models stay on your machine) |
+| Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image; empty means the current session model. It must accept images — a text-only model fails immediately |
+| Model name · 模型名 (`llm.model`) | string | empty | Optional override of the provider's default model |
+| Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
+| Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |
+| When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | follow local result | On timeout, error or a model without image support: follow the local result, cover the whole image, or do not send it |
+| Notice after a model block · 拦下后补一句提示 (`llm.notice`) | bool | off | Add “N image(s) failed the model review and were dropped” to the message, without naming the category |
+| Verdict cache in seconds · 判定缓存（秒） (`llm.cache_ttl`) | int | 600 | The same image is not reviewed twice within this window; 0 disables caching |
+| Extra rules · 自定义约束 (`llm.extra_rules`) | text | empty | Extra requirements for the model, one per line, up to 20 lines |
+
+**Violation categories (`llm.policy.*`)** each take their own action — do not send it / cover the whole image / pass. Defaults:
+
+| Category | key | Default action |
+|----------|-----|----------------|
+| Explicit sexual content | `sexual_explicit` | cover whole image |
+| Suggestive content | `sexual_suggestive` | pass |
+| Sexualised minors | `minor_sexual` | do not send (**forced**, cannot be relaxed) |
+| Gore | `gore` | do not send |
+| Violence and abuse | `violence` | cover whole image |
+| Illegal goods | `illegal_goods` | do not send |
+| Other people's privacy | `privacy` | do not send |
+| Promotional QR codes | `contact_qr` | cover whole image |
+| Politically sensitive | `politics` | pass |
+| Other inappropriate | `other` | pass |
+
+When several categories match, the strictest action wins: do not send > cover whole image > pass.
+
+</details>
+
 ## Limitations
 
 - **Two kinds of images are out of scope**: (1) images a plugin sends by calling the protocol-side API directly, bypassing AstrBot; (2) image links pasted as plain text — those are text, not image components
 - **Images only**: video, voice and files are not covered
 - **The whole bot gets a little slower**: every outgoing image goes through the model, roughly 0.5–1 second each on CPU (about 0.5 second for a typical screenshot in our tests), so messages with many images are processed in a queue
 - **A failed check follows the fallback policy**: the whole image is covered and sent by default, never silently passed; switch the failure policy (`fail_mode`) to drop the image or send the original instead
+- **Model review sends images out**: enabling it sends images to the provider you choose (unless it is local or self-hosted) and costs money per call; one image takes about 2 seconds, far slower than local detection, so messages with many images get noticeably slower
+- **Models misjudge**: violation calls are subjective — a normal image may be blocked and a mild violation may slip through; try a few real images in the panel's Test tab before enabling it for real traffic
 - **Only ONNX weights are supported**: anime and doujin art works best with the anime presets (default `anime_n`), which have higher recall and a smaller size; switch to a photo-oriented preset when your traffic is mostly real photos

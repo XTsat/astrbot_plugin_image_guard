@@ -691,6 +691,8 @@ table.dets td:last-child, table.dets th:last-child { text-align: right; font-var
   line-height: 1.6;
 }
 .banner.bad { border-color: var(--bad-line); background: var(--bad-soft); color: var(--bad-text); }
+/* 灰条：这次没送审（策略关着 / 没有可用模型），既不是错误也不是警告 */
+.banner.muted { border-color: var(--line); background: var(--panel-2); color: var(--muted); }
 .banner > .spacer { flex: 1 1 auto; }
 .banner b { font-weight: 600; }
 /* 提示条里的按钮不能被提示色带跑：单独给它自己的层级 */

@@ -49,5 +49,47 @@
                 "slider": {"min": 320, "max": 1600, "step": 32}},
       "auto_download": {"type": "bool", "description": "缺失时自动下载权重", "default": true}
     }
+  },
+  "llm": {
+    "type": "object", "description": "模型审查（用能看图的模型判断违规）",
+    "items": {
+      "enable": {"type": "bool", "description": "模型审查", "default": false,
+                 "hint": "打开后图片会上传给你选的模型服务商，判断违规事项后整张处理（不发 / 整张糊），与局部打码是两条路径"},
+      "provider_id": {"type": "string", "description": "用哪个提供商", "default": "",
+                      "hint": "留空 = 用当前会话的对话模型；必须支持图像输入"},
+      "model": {"type": "string", "description": "模型名覆盖（可选）", "default": "",
+                "hint": "留空 = 用该提供商的默认模型"},
+      "timeout": {"type": "int", "description": "单张审查超时（秒）", "default": 30,
+                  "slider": {"min": 5, "max": 120, "step": 5}},
+      "max_images": {"type": "int", "description": "单条消息最多送审几张", "default": 4,
+                     "hint": "0 = 不限；超出的图不送审，只走本地检测",
+                     "slider": {"min": 0, "max": 16, "step": 1}},
+      "fail_action": {"type": "string", "description": "审查失败时", "default": "local",
+                      "hint": "超时 / 报错 / 解析不出来时：按本地结论照发 = 继续跑本地检测；整张糊 = 糊掉整张照发；不发这张 = 直接拦下",
+                      "options": ["local", "blur", "drop"],
+                      "labels": ["按本地结论照发", "整张糊", "不发这张"]},
+      "policy": {
+        "type": "object", "description": "违规事项与动作",
+        "items": {
+        "sexual_explicit": {"type": "string", "description": "露骨色情", "default": "blur", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "sexual_suggestive": {"type": "string", "description": "软色情", "default": "pass", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "minor_sexual": {"type": "string", "description": "涉未成年人性化", "default": "block", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "gore": {"type": "string", "description": "血腥猎奇", "default": "block", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "violence": {"type": "string", "description": "暴力虐待", "default": "blur", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "illegal_goods": {"type": "string", "description": "违禁品", "default": "block", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "privacy": {"type": "string", "description": "他人隐私", "default": "block", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "contact_qr": {"type": "string", "description": "引流二维码", "default": "blur", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "politics": {"type": "string", "description": "政治敏感", "default": "pass", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]},
+        "other": {"type": "string", "description": "其它不当", "default": "pass", "options": ["block", "blur", "pass"], "labels": ["不发这张", "整张糊", "放行"]}
+        }
+      },
+      "extra_rules": {"type": "text", "description": "追加的自定义约束", "default": "",
+                      "hint": "一行一条，最多 20 行 / 2KB；会原样拼进审查提示词"},
+      "notice": {"type": "bool", "description": "拦下后补一句提示", "default": false,
+                 "hint": "打开后那条消息里多一句「有 N 张图片未通过模型审查，已拦下」（不带类别细节）"},
+      "cache_ttl": {"type": "int", "description": "判定缓存（秒）", "default": 600,
+                    "hint": "同一张图（按内容哈希）在这么多秒内不重复送审；0 = 不缓存",
+                    "slider": {"min": 0, "max": 3600, "step": 60}}
+    }
   }
 }

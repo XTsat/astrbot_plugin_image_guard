@@ -70,6 +70,7 @@ const ctx = {
     upload: "panel/upload",
     score: "panel/score",
     censor: "panel/censor",
+    review: "panel/review",
     download: "panel/download",
     imageDelete: "panel/images/delete",
     models: "panel/models",
