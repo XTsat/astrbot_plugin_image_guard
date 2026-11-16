@@ -44,6 +44,8 @@ from ..domain.constants import (
     DEFAULT_CENSOR_STYLE,
     LLM_CATEGORIES,
     LLM_FAIL_ACTION_LABELS,
+    LLM_FAIL_ACTIONS,
+    DEFAULT_LLM_FAIL_ACTION,
     LLM_REVIEW_ACTION_LABELS,
     LLM_REVIEW_ACTIONS,
     MAX_CENSOR_BOXES,
@@ -1300,13 +1302,19 @@ def _llm_policy(settings: Settings) -> dict[str, str]:
 
 
 def _coerce_fail_action(value: Any) -> str:
-    """失败策略只认 local / blur / drop，别的值一律当 local（按本地结论照发）。"""
+    """失败策略只认 LLM_FAIL_ACTIONS 里的值，别的值一律当默认（漏过）。"""
     text = str(value or "").strip().lower()
-    return text if text in ("local", "blur", "drop") else "local"
+    if text in LLM_FAIL_ACTIONS:
+        return text
+    return DEFAULT_LLM_FAIL_ACTION
 
 
 def _fail_action_equivalent(action: str) -> str:
-    """把 ``llm.fail_action`` 换算成面板要展示的动作：local 等价于 pass（照本地结论走）。"""
+    """把 ``llm.fail_action`` 换算成面板要展示的动作。
+
+    ``pass``（漏过）与 ``local``（照本地结论）都表现为「这张会发出去」，所以都显示成 pass；
+    真正会不会被糊，取决于本地检测——面板的 reason 里会写清是哪一种。
+    """
     if action == "blur":
         return "blur"
     if action == "drop":

@@ -42,6 +42,7 @@ from ..domain.constants import (
     LLM_CATEGORIES,
     LLM_EXTRA_RULES_MAX_CHARS,
     LLM_EXTRA_RULES_MAX_LINES,
+    LLM_FAIL_ACTION_LABELS,
     LLM_FAIL_ACTIONS,
     LLM_MAX_IMAGES_LIMIT,
     LLM_REVIEW_ACTIONS,
@@ -252,18 +253,26 @@ def parse_verdict(text: str) -> LLMVerdict:
     )
 
 
+def _fail_action_label(action: str) -> str:
+    """失败策略的中文名（与设置页下拉同源），只用于日志。"""
+    for value, label in LLM_FAIL_ACTION_LABELS:
+        if value == action:
+            return label
+    return action
+
+
 def decision_for(verdict: LLMVerdict, policy: Mapping[str, str]) -> str:
     """按设计文档 §2 的优先级给出 ``block`` / ``blur`` / ``pass``。
 
     - ``failed`` 的结论不在这里处理（调用方按 ``llm.fail_action`` 兜底），这里返回 ``pass``；
     - ``violation=False`` → ``pass``；
-    - 命中 ``minor_sexual`` → 直接 ``block``，其它事项不再考虑（安全底线，不受 policy 影响）；
-    - 其余取命中事项里最严的动作：``block`` > ``blur`` > ``pass``。
+    - 命中多类时取最严的动作：``block`` > ``blur`` > ``pass``；
+    - 每个事项的动作都由 ``policy`` 决定：``minor_sexual`` 的默认动作是 ``block``，
+      但和别的事项一样可以在设置里改成 ``blur`` / ``pass``——有些场景（例如误判率高的
+      真实照片流）需要能整体放低严格度，写死会让人只能改代码。
     """
     if verdict.failed or not verdict.violation:
         return "pass"
-    if LLM_BLOCKING_CATEGORY in verdict.categories:
-        return "block"
 
     fallback = default_llm_policy()
     action = "pass"
@@ -474,7 +483,7 @@ class LLMReviewer:
         logger.info(
             f"[{PLUGIN_NAME}] 模型审查配置：{'开' if self._enabled else '关'}｜"
             f"提供商 {self._provider_id or '当前会话默认'}｜超时 {self._timeout}s｜"
-            f"失败策略 {self._fail_action}"
+            f"跑不成时 {_fail_action_label(self._fail_action)}"
         )
 
     # ---- 审查 ----

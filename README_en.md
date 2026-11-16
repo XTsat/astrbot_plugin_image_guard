@@ -105,7 +105,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 | Model name · 模型名 (`llm.model`) | string | empty | Optional override of the provider's default model |
 | Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
 | Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |
-| When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | follow local result | On timeout, error or a model without image support: follow the local result, cover the whole image, or do not send it |
+| When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | pass the original | On timeout, error or a model without image support: pass the original through (default, local detection is skipped too), follow the local result instead, cover the whole image, or do not send it |
 | Notice after a model block · 拦下后补一句提示 (`llm.notice`) | bool | off | Add “N image(s) failed the model review and were dropped” to the message, without naming the category |
 | Verdict cache in seconds · 判定缓存（秒） (`llm.cache_ttl`) | int | 600 | The same image is not reviewed twice within this window; 0 disables caching |
 | Extra rules · 自定义约束 (`llm.extra_rules`) | text | empty | Extra requirements for the model, one per line, up to 20 lines |
@@ -116,7 +116,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 |----------|-----|----------------|
 | Explicit sexual content | `sexual_explicit` | cover whole image |
 | Suggestive content | `sexual_suggestive` | pass |
-| Sexualised minors | `minor_sexual` | do not send (**forced**, cannot be relaxed) |
+| Sexualised minors | `minor_sexual` | do not send (default; configurable, but relaxing it is not advised) |
 | Gore | `gore` | do not send |
 | Violence and abuse | `violence` | cover whole image |
 | Illegal goods | `illegal_goods` | do not send |
@@ -125,7 +125,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 | Politically sensitive | `politics` | pass |
 | Other inappropriate | `other` | pass |
 
-When several categories match, the strictest action wins: do not send > cover whole image > pass.
+When several categories match, the strictest action wins: do not send > cover whole image > pass. Every category's action can be changed; `minor_sexual` defaults to “do not send” and is best left that way, but it can be relaxed to “cover whole image” or “pass” when you genuinely need it.
 
 </details>
 

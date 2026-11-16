@@ -35,6 +35,7 @@ from astrbot.api.message_components import Image as ImageComp
 from astrbot.api.message_components import Node, Nodes, Plain
 
 from ..domain.constants import (
+    LLM_FAIL_ACTION_LABELS,
     DEFAULT_CENSOR_BLOCK,
     DEFAULT_CENSOR_PADDING,
     DEFAULT_CENSOR_STYLE,
@@ -68,6 +69,17 @@ _SUFFIX_BY_MAGIC = (
     (b"BM", ".bmp"),
 )
 _IMAGE_MAGICS = (b"\x89PNG", b"GIF8", b"RIFF", b"BM")
+
+# 模型审查「漏过」的标记：表示这张图原样发出，且不再跑本地检测（与「继续本地检测」区分开）
+_PASS_ORIGINAL = object()
+
+
+def _fail_action_text(action: str) -> str:
+    """失败策略的中文名（与设置页下拉同源），只用于日志。"""
+    for value, label in LLM_FAIL_ACTION_LABELS:
+        if value == action:
+            return label
+    return action
 # 模型给的理由进日志前截断：理由可能很长，也可能带换行
 _LOG_REASON_LIMIT = 80
 
@@ -376,6 +388,10 @@ class ImageSendGuard:
             data=data, key=key, index=index, platform=platform, umo=umo
         )
         if handled:
+            if reviewed is _PASS_ORIGINAL:
+                # 漏过：审查没跑成但配置要求放行，原图直接发，也不再跑本地检测
+                self.stats.passed += 1
+                return comp, ""
             return reviewed, "review" if reviewed is None else ""
 
         entry = self._cache.get(key)
@@ -424,7 +440,7 @@ class ImageSendGuard:
         """先问一次多模态模型。返回 ``(是否已有结论, 结论组件)``。
 
         ``(False, None)`` 表示「继续走本地检测」——包括没启用、超出送审上限、模型判 pass、
-        以及失败后按 ``local`` 兜底这四种情形。
+        以及失败后按 ``local`` 兜底这四种情形；失败后按 ``pass`` 兜底返回 ``(True, _PASS_ORIGINAL)``。
         """
         reviewer = self._reviewer
         if reviewer is None or not reviewer.enabled:
@@ -484,14 +500,14 @@ class ImageSendGuard:
         key: str,
         where: str = "",
     ) -> tuple[bool, Any | None]:
-        """模型审查没跑成：按 ``llm.fail_action`` 决定照发 / 整张糊 / 拦下。"""
+        """模型审查没跑成：按 ``llm.fail_action`` 决定漏过 / 照本地结论 / 整张糊 / 拦下。"""
         fail_action = reviewer.fail_action
         if not self._review_failed_logged:
             self._review_failed_logged = True
             logger.warning(
                 f"[{PLUGIN_NAME}] ⚠️ 模型审查没跑成（{error or '未知原因'}），"
-                f"按「{fail_action}」处理；检查「模型审查 → 提供商」是否支持图像输入，"
-                "或调大超时"
+                f"按「{_fail_action_text(fail_action)}」处理；检查「模型审查 → 提供商」"
+                "是否支持图像输入，或调大超时"
             )
         if fail_action == "drop":
             self.stats.blocked += 1
@@ -501,6 +517,9 @@ class ImageSendGuard:
             return True, await self._blur_whole(
                 key, data, reason=f"模型审查没跑成（{error}），整张打码后发出"
             )
+        if fail_action == "pass":
+            logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），这张按配置漏过（原图照发）")
+            return True, _PASS_ORIGINAL
         logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），这张按本地检测结论处理")
         return False, None
 

@@ -32,6 +32,7 @@ from .core.send_guard import ImageSendGuard
 from .core.send_hooks import OutgoingSendHooks
 from .domain.config import Settings
 from .domain.constants import (
+    LLM_FAIL_ACTION_LABELS,
     NSFW_MODEL_PRESETS,
     PANEL_MAX_UPLOAD_BYTES,
     PANEL_MODEL_UPLOAD_MAX_BYTES,
@@ -678,7 +679,8 @@ class ImageGuardPlugin(Star):
             f"模型审查：{'开' if self.settings.llm_enable else '关'}｜"
             f"提供商 {self.settings.llm_provider_id or '当前会话默认'}"
             f"（{self.settings.llm_model or '默认模型'}）"
-            f"｜超时 {self.settings.llm_timeout}s｜失败策略 {self.settings.llm_fail_action}",
+            f"｜超时 {self.settings.llm_timeout}s"
+            f"｜跑不成时 {_fail_action_label(self.settings.llm_fail_action)}",
             f"模型审查计数：审查 {self.reviewer.stats.reviewed}"
             f"｜拦下 {self.reviewer.stats.blocked}"
             f"｜整张糊 {self.reviewer.stats.blurred}"
@@ -694,6 +696,14 @@ class ImageGuardPlugin(Star):
         if not onnxruntime_installed():
             lines.append("提示：还缺检测运行时 onnxruntime，插件会尝试自动安装")
         yield event.plain_result("\n".join(lines))
+
+
+def _fail_action_label(action: str) -> str:
+    """失败策略的中文名（与设置页下拉同源）。"""
+    for value, label in LLM_FAIL_ACTION_LABELS:
+        if value == action:
+            return label
+    return action
 
 
 __all__ = ["ImageGuardPlugin"]
