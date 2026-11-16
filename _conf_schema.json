@@ -64,10 +64,10 @@
       "max_images": {"type": "int", "description": "单条消息最多送审几张", "default": 4,
                      "hint": "0 = 不限；超出的图不送审，只走本地检测",
                      "slider": {"min": 0, "max": 16, "step": 1}},
-      "fail_action": {"type": "string", "description": "审查失败时", "default": "local",
-                      "hint": "超时 / 报错 / 解析不出来时：按本地结论照发 = 继续跑本地检测；整张糊 = 糊掉整张照发；不发这张 = 直接拦下",
-                      "options": ["local", "blur", "drop"],
-                      "labels": ["按本地结论照发", "整张糊", "不发这张"]},
+      "fail_action": {"type": "string", "description": "审查跑不成时", "default": "pass",
+                      "hint": "超时、报错或模型不支持图像时怎么办：漏过 = 原图直接照发（默认，也不再跑本地检测）；按本地结论照发 = 继续跑本地检测；整张糊 = 糊掉整张照发；不发这张 = 直接拦下",
+                      "options": ["pass", "local", "blur", "drop"],
+                      "labels": ["漏过（原图照发）", "按本地结论照发", "整张糊后发出", "不发这张"]},
       "policy": {
         "type": "object", "description": "违规事项与动作",
         "items": {

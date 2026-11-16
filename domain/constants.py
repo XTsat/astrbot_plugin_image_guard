@@ -375,13 +375,17 @@ __all__ = [
 # ---- LLM 图像审查 ----
 LLM_REVIEW_ACTIONS: Final = ("block", "blur", "pass")
 LLM_REVIEW_ACTION_LABELS: Final = (("block", "不发这张"), ("blur", "整张糊"), ("pass", "放行"))
-LLM_FAIL_ACTIONS: Final = ("local", "blur", "drop")     # local = 按本地检测结论照发
+# 审查跑不成（超时 / 报错 / 模型不支持图像）时怎么办：
+# pass = 漏过（原图直接照发，也不再跑本地检测）；local = 按本地检测结论处理；
+# blur = 整张糊后发出；drop = 不发这张
+LLM_FAIL_ACTIONS: Final = ("pass", "local", "blur", "drop")
 LLM_FAIL_ACTION_LABELS: Final = (
+    ("pass", "漏过（原图照发）"),
     ("local", "按本地结论照发"),
     ("blur", "整张糊后发出"),
     ("drop", "不发这张"),
 )
-DEFAULT_LLM_FAIL_ACTION: Final = "local"
+DEFAULT_LLM_FAIL_ACTION: Final = "pass"
 # 违规事项 → 中文名 → 默认动作（顺序即提示词里的展示顺序）
 LLM_CATEGORIES: Final = (
     ("sexual_explicit", "露骨色情", "blur"),
@@ -395,7 +399,7 @@ LLM_CATEGORIES: Final = (
     ("politics", "政治敏感", "pass"),
     ("other", "其它不当", "pass"),
 )
-LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 命中即 block，优先级最高
+LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 默认动作是 block；具体动作仍由 llm.policy 决定
 DEFAULT_LLM_TIMEOUT: Final = 30
 LLM_TIMEOUT_RANGE: Final = (5, 120)
 DEFAULT_LLM_MAX_IMAGES: Final = 4
