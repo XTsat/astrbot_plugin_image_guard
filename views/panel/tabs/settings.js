@@ -7,7 +7,7 @@ export default {
   mount(root, ctx) {
     const { el, api, toast, escapeHtml, EP } = ctx;
 
-    const state = { schema: [], byPath: new Map(), baseline: {}, saving: false };
+    const state = { schema: [], byPath: new Map(), baseline: {}, saving: false, group: "" };
 
     // 分组的中文名：后端只给父级 key，插件里就这么几组，认不出来的直接显示 key
     const GROUP_LABELS = {
@@ -23,19 +23,23 @@ export default {
         <div class="page-head">
           <div>
             <h2>设置</h2>
-            <p class="hint">保存会立即应用到运行中的审核，<b>不需要重载插件</b>。改完点右上角「保存」。</p>
+            <p class="hint">保存会立即应用到运行中的审核，<b>不需要重载插件</b>。左边选一组，改完点右上角「保存」。</p>
             <p class="hint" id="cfgNote"></p>
           </div>
           <div class="row-actions">
             <span id="cfgState" class="badge"></span>
-            <button id="cfgReload" class="ghost" type="button">重读</button>
+            <button id="cfgReload" class="ghost" type="button">放弃改动并重读</button>
             <button id="cfgSave" class="primary" type="button">保存</button>
           </div>
         </div>
-        <div id="cfgGroups" class="stack"></div>
+        <div class="settings-split">
+          <nav class="side-nav" id="cfgNav"></nav>
+          <div id="cfgGroups" class="stack"></div>
+        </div>
       </div>`;
 
     const container = root.querySelector("#cfgGroups");
+    const nav = root.querySelector("#cfgNav");
 
     /**
      * 分组：顶层 key 一张卡。后端把嵌套的 object 摊成 `父.子`（例如 `llm.policy`），
@@ -66,7 +70,13 @@ export default {
       }
       // 顶层项在前，其余按后端给的顺序
       order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
-      return order.map((key) => ({ key, items: map.get(key).items, subs: map.get(key).subs }));
+      return order.map((key) => ({
+        key,
+        items: map.get(key).items,
+        subs: map.get(key).subs,
+        total: map.get(key).items.length
+          + map.get(key).subs.reduce((sum, sub) => sum + sub.items.length, 0),
+      }));
     }
 
     const labelOf = (key) => GROUP_LABELS[key] ?? key;
@@ -78,7 +88,7 @@ export default {
     }
 
     function control(item) {
-      const id = `f_${String(item.path).replace(/[^\w]/g, "_")}`;
+      const id = `f_${String(item.path).replace(/[^\\w]/g, "_")}`;
       const key = `data-key="${escapeHtml(item.path)}"`;
       const type = String(item.type || "string");
 
@@ -146,15 +156,40 @@ export default {
       </div>`;
     }
 
+    /** 左栏分组导航：每组一个按钮，右侧带条目数。切组只切显示，不动已填的值。 */
+    function renderNav(groups) {
+      nav.innerHTML = groups
+        .map(
+          (group) =>
+            `<button type="button" data-group="${escapeHtml(group.key)}">
+               <span>${escapeHtml(labelOf(group.key))}</span>
+               <span class="count">${group.total} 项</span>
+             </button>`,
+        )
+        .join("");
+    }
+
+    function selectGroup(key) {
+      state.group = key;
+      for (const button of nav.querySelectorAll("button")) {
+        button.classList.toggle("on", button.dataset.group === key);
+      }
+      for (const card of container.querySelectorAll("[data-group]")) {
+        card.hidden = card.dataset.group !== key;
+      }
+    }
+
     function render() {
       const groups = splitGroups(state.schema);
       state.byPath = new Map(state.schema.map((item) => [item.path, item]));
 
       if (!state.schema.length) {
+        nav.innerHTML = "";
         container.innerHTML = '<div class="card"><div class="hint">没有读到配置项：后端可能还没开始上报 schema。</div></div>';
         return;
       }
 
+      renderNav(groups);
       container.innerHTML = groups
         .map((group) => {
           const rows = group.items.map(rowOf).join("");
@@ -167,11 +202,10 @@ export default {
               </details>`,
             )
             .join("");
-          const total = group.items.length + group.subs.reduce((sum, sub) => sum + sub.items.length, 0);
-          return `<div class="card">
+          return `<div class="card" data-group="${escapeHtml(group.key)}" hidden>
             <div class="card-head">
               <h2>${escapeHtml(labelOf(group.key))}</h2>
-              <span class="muted-line">${total} 项</span>
+              <span class="muted-line">${group.total} 项</span>
             </div>
             <div class="form-rows">${rows}</div>
             ${subs}
@@ -199,6 +233,10 @@ export default {
           if (text) text.textContent = box.checked ? "已开启" : "已关闭";
         });
       });
+
+      // 保留当前分组；它不存在了（例如后端少了这一组）就退回第一组
+      const wanted = groups.some((group) => group.key === state.group) ? state.group : groups[0].key;
+      selectGroup(wanted);
     }
 
     /** 按 schema 里的类型把控件值还原成后端要的类型（后端还会自己校验一遍）。 */
@@ -228,6 +266,7 @@ export default {
       return values;
     }
 
+    /** 徽标只报「改了几项还没保存」：总项数看左栏的分组条目数就够了。 */
     function syncDirty() {
       const current = collect();
       let dirty = 0;
@@ -269,7 +308,12 @@ export default {
       el("cfgState").className = "badge";
       try {
         const data = await api.post(EP.settings, { values: collect() });
-        toast("已保存，并已应用到运行中的审核");
+        const rejected = Array.isArray(data.rejected) ? data.rejected : [];
+        toast(
+          rejected.length
+            ? `已保存，${rejected.length} 项没通过校验：${rejected.join("、")}`
+            : "已保存，并已应用到运行中的审核",
+        );
         applySchema(data);
         el("cfgState").textContent = "已保存";
         el("cfgState").className = "badge ok";
@@ -286,6 +330,11 @@ export default {
         el("cfgSave").disabled = false;
       }
     }
+
+    nav.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-group]");
+      if (button) selectGroup(button.dataset.group);
+    });
 
     container.addEventListener("input", (event) => {
       if (event.target.matches("[data-key]")) syncDirty();

@@ -992,9 +992,11 @@ class PanelService:
             },
             "cache": {
                 "images": len(images),
+                "max": PANEL_MAX_IMAGES,
                 "bytes": total_bytes,
                 "temp_dir": str(self._temp_dir),
             },
+            "disk": _disk_info(self._temp_dir),
             "send_guard": {
                 "fail_modes": list(SEND_GUARD_FAIL_MODES),
                 "timeout": settings.timeout,
@@ -1544,6 +1546,25 @@ def _file_size(path: Path | None) -> int:
         return int(path.stat().st_size)
     except OSError:
         return 0
+
+
+def _disk_info(path: Path) -> dict[str, int]:
+    """``path`` 所在分区的总量与可用空间；读不到时两个值都是 0（页面显示「读不到」）。
+
+    面板的暂存目录可能还没建出来（插件刚装上、还没上传过图），所以往上找到第一个存在的
+    父目录再问——直接对不存在的路径调 ``disk_usage`` 会抛 ``FileNotFoundError``。
+    """
+    probe = Path(path)
+    for _ in range(8):
+        try:
+            usage = shutil.disk_usage(probe)
+        except OSError:
+            if probe.parent == probe:
+                break
+            probe = probe.parent
+            continue
+        return {"total": int(usage.total), "free": int(usage.free)}
+    return {"total": 0, "free": 0}
 
 
 def _remove_files(item: PanelImage) -> None:

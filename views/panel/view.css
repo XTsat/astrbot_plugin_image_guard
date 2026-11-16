@@ -313,7 +313,22 @@ button.ghost:hover { background: var(--panel-2); color: var(--text); border-colo
 .kv span:last-child { text-align: right; }
 .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 0 var(--sp-4); }
 
-/* ---- 数据表 ---- */
+/* ---- 数据表：状态页的「违规事项」这类多列对照表 ---- */
+.data-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.data-table th, .data-table td {
+  text-align: left;
+  padding: var(--sp-3) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.data-table th { color: var(--muted); font-weight: 600; white-space: nowrap; font-size: var(--fs-xs); letter-spacing: .03em; }
+.data-table tr:last-child td { border-bottom: 0; }
+.data-table td.num, .data-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.data-table td:first-child, .data-table th:first-child { padding-left: 0; }
+.data-table td:last-child, .data-table th:last-child { padding-right: 0; }
+/* 列多的表在窄屏横向滚，别把整页顶宽 */
+.table-scroll { overflow-x: auto; }
+
 /* 明细表是窄栏里的密集表，单独收紧 */
 /* 明细可能几十行：给表体自己一个高度，卡片高度就不再随检出数暴涨 */
 .dets-wrap { max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
@@ -646,6 +661,33 @@ table.dets td:last-child, table.dets th:last-child { text-align: right; font-var
 .bar + .bar { margin-top: var(--sp-3); }
 .muted-line { color: var(--muted); font-size: var(--fs-sm); }
 
+/* 设置页：左侧分组导航 + 右侧该组表单。切组只切显示，别组已填的值都留在 DOM 里 */
+.settings-split { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+.side-nav { display: grid; gap: 2px; position: sticky; top: var(--sp-4); }
+.side-nav button {
+  justify-content: space-between;
+  min-height: 34px;
+  padding: 0 var(--sp-3);
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  color: var(--muted);
+}
+.side-nav button:hover { background: var(--panel-2); color: var(--text); border-color: transparent; }
+.side-nav button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-line);
+  color: var(--text);
+  font-weight: 600;
+  /* 选中项左侧再立一道实色条：只靠浅蓝底在宽屏上不够扎眼 */
+  box-shadow: inset 3px 0 0 0 var(--accent);
+}
+.side-nav .count { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 860px) {
+  .settings-split { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .side-nav { position: static; display: flex; flex-wrap: wrap; }
+}
+
 /* 设置页表单：左侧标签列固定，控件列一致宽，说明列右对齐 —— 三列都要落在栅格上 */
 .form-rows { display: grid; gap: 0; }
 .form-row {
@@ -756,6 +798,9 @@ details.collapse > .collapse-body { display: grid; gap: 2px; padding-top: var(--
 
 /* ---- 权重条目：文件名、类别、许可都是长短不一的自由文本，用条目而非表格 ---- */
 .model-list { display: grid; gap: 0; margin-top: var(--sp-2); }
+/* 权重按家族分节：每节是「标题 + 一句取舍 + 该家族的档位」，节与节之间留一道距离 */
+.model-section + .model-section { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.model-section > .legend { margin: 0; }
 .model-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

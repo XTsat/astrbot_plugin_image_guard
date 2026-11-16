@@ -17,7 +17,7 @@
 - **An optional note when images are dropped**: with the notice option (`notice`) on, the affected message gains one line: "有 N 张图片未通过审核，已拦下"
 - **Local detection stays on your machine**: NSFW detection runs entirely locally; images only leave your machine once you turn on model review
 - **Check it any time**: `/图审状态` shows whether it is active, how many send entry points it has taken over, the failure policy, the model preset and whether the weights are in place
-- **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights, runtime status and every setting live there too
+- **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights are grouped by family, and runtime status and every setting live there too
 - **Optional model review**: when enabled, every image is also judged by a vision-capable model, and handled per specific category (do not send it / cover the whole image / pass it) — a separate path from spot-censoring nudity
 
 ### First time you turn it on
@@ -37,9 +37,9 @@ Open “Image Guard Panel” from the plugin detail page in the WebUI. Four tabs
 | Tab | What it does |
 |-----|--------------|
 | Test | Drop / click / paste an image to see the explicit score, the detected boxes and the censor result; change style, block size, padding and the full-image threshold to re-censor on the spot; download the censored file; try a single model-review run |
-| Weights | Licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
-| Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, temporary storage usage |
-| Settings | A graphical form over the same options as below; saving takes effect immediately, no plugin reload needed |
+| Weights | Presets are grouped into three families (anime detection / anime segmentation / realistic), each stating what it suits and where it falls short; licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
+| Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, free disk space and temporary storage usage; a table lists how each of the ten violation categories is handled; refreshes every 5 seconds, and you can stop it |
+| Settings | A graphical form over the same options as below, with the groups (basic / censoring / model & detection / model review) in a left-hand sidebar; saving takes effect immediately, no plugin reload needed |
 
 The panel works even when the guard is off, so you can try detection and censoring before enabling it.
 

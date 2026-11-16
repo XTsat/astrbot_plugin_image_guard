@@ -71,11 +71,36 @@ export default {
             <h2>全部档位</h2>
             <span class="muted-line" id="mCount"></span>
           </div>
-          <div class="model-list" id="mList"></div>
+          <div id="mSections" class="stack"></div>
         </div>
       </div>`;
 
-    const listRoot = root.querySelector("#mList");
+    const listRoot = root.querySelector("#mSections");
+
+    // 家族顺序 = 推荐顺序：越靠前越适合本插件的主要场景（二次元出图）
+    const FAMILIES = [
+      {
+        key: "anime",
+        title: "二次元检测（推荐）",
+        intro:
+          "纯二次元 / 同人图训练，召回最高、体积最小、速度最快；短板是没有 make_love 这类场景类别，性交构图会漏。",
+        badge: "默认首选",
+      },
+      {
+        key: "anime_seg",
+        title: "二次元分割",
+        intro:
+          "按部位分割，框最贴边（局部打码时周围画面保得住），带 anus / vagina 类别；female face / male face 不会被打码。原生 640 / 1280 输入，medium 更准但慢。",
+        badge: "框最贴边",
+      },
+      {
+        key: "erax",
+        title: "写实（EraX）",
+        intro:
+          "真人照片向：覆盖 anus / make_love 等场景，二次元图上召回偏低；已经把阈值降到最低仍漏检时，优先换上面的二次元档。",
+        badge: "真人 / 写实图",
+      },
+    ];
 
     // ---- 渲染 ----
 
@@ -144,7 +169,30 @@ export default {
         el("mCount").textContent = "";
         return;
       }
-      listRoot.innerHTML = state.models.map(rowFor).join("");
+      const known = new Set(FAMILIES.map((family) => family.key));
+      const sections = FAMILIES.map((family) => {
+        const items = state.models.filter((item) => (item.family || "") === family.key);
+        if (!items.length) return "";
+        const installedCount = items.filter((item) => item.installed).length;
+        return `<div class="model-section">
+          <div class="card-head">
+            <h2>${escapeHtml(family.title)}</h2>
+            <span class="badge ok">${escapeHtml(family.badge)}</span>
+            <span class="muted-line">${installedCount}/${items.length} 已安装</span>
+          </div>
+          <p class="legend">${escapeHtml(family.intro)}</p>
+          <div class="model-list">${items.map(rowFor).join("")}</div>
+        </div>`;
+      });
+      // 兜底：后端来了个前端还不认识的家族，也照原样列出来，别静默吞掉
+      const unknown = state.models.filter((item) => !known.has(item.family || ""));
+      if (unknown.length) {
+        sections.push(`<div class="model-section">
+          <div class="card-head"><h2>其它</h2><span class="muted-line">${unknown.length} 个档位</span></div>
+          <div class="model-list">${unknown.map(rowFor).join("")}</div>
+        </div>`);
+      }
+      listRoot.innerHTML = sections.join("");
       const installed = state.models.filter((item) => item.installed).length;
       el("mCount").textContent = `${state.models.length} 个档位 · 已安装 ${installed} 个`;
     }

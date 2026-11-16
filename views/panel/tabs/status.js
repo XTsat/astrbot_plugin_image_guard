@@ -1,17 +1,27 @@
 // 状态页：运行时、审核接管情况、计数、模型与打码参数、暂存区占用，一眼看清「为什么没生效」。
 // 接口：GET panel/status（+ 复用 panel/describe 里的标签文案）
+// 切回本页时由 app.js 调 activate()：离开期间计数可能已经变了，回来先补一次。
+let onActivate = null;
+
 export default {
   id: "status",
   title: "运行状态",
+
+  activate() {
+    if (onActivate) onActivate();
+  },
 
   mount(root, ctx) {
     const { el, api, toast, escapeHtml, fmtBytes, EP, go } = ctx;
 
     // describe 只用来把 blur / mosaic 这些枚举翻成中文，拿不到也不影响本页
     let labels = { fail_mode: {}, style: {} };
-    // 模型审查的开关 / 提供商 / 失败策略来自 describe().llm（panel/status 里没有这一段）
+    // 模型审查的开关 / 提供商 / 失败策略 / 事项策略来自 describe().llm（panel/status 里没有这一段）
     let llm = null;
     let loading = false;
+    // 自动刷新：页面切走或用户手动停掉就清掉定时器，别让面板在后台一直打接口
+    let timer = 0;
+    let auto = true;
 
     /** 模型审查失败策略的中文名：后端只给 local / blur / drop 这三个枚举值。 */
     const LLM_FAIL_ACTION_LABELS = {
@@ -20,16 +30,24 @@ export default {
       drop: "不发这张",
     };
 
+    /** 违规事项的动作 → 中文名；后端没给 action_label 时的兜底。 */
+    const ACTION_LABELS = {
+      block: "不发这张",
+      blur: "整张糊",
+      pass: "放行",
+    };
+
     root.innerHTML = `
       <div class="page">
         <div class="page-head">
           <div>
             <h2>运行状态</h2>
-            <p class="hint">看当前接管了哪些发送入口、通过 / 打码 / 失败 / 拦下的计数，以及权重与打码参数是不是你以为的那套。</p>
+            <p class="hint">看当前接管了哪些发送入口、通过 / 打码 / 失败 / 拦下的计数，以及权重与打码参数是不是你以为的那套。每 5 秒自动刷新一次。</p>
           </div>
           <div class="row-actions">
             <span id="sUpdated" class="badge"></span>
-            <button id="sRefresh" class="primary" type="button">刷新</button>
+            <button id="sAuto" class="ghost" type="button">停止自动刷新</button>
+            <button id="sRefresh" class="primary" type="button">立即刷新</button>
           </div>
         </div>
 
@@ -65,6 +83,18 @@ export default {
         </div>
 
         <div class="card">
+          <div class="card-head">
+            <h2>违规事项与动作</h2>
+            <span class="muted-line" id="sPolicyCount"></span>
+          </div>
+          <p class="legend">模型命中哪一类就按哪一列的动作处理；多类同时命中取最严的一档。逐项改动去「设置 → 模型审查 → 违规事项与动作」。</p>
+          <div class="table-scroll">
+            <table class="data-table" id="sPolicy"></table>
+          </div>
+          <div class="hint" id="sPolicyEmpty" hidden></div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><h2>打码参数</h2></div>
           <div class="defs" id="sCensor"></div>
         </div>
@@ -75,8 +105,8 @@ export default {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>暂存区</h2></div>
-          <div class="defs" id="sCache"></div>
+          <div class="card-head"><h2>磁盘与暂存</h2></div>
+          <div class="defs" id="sDisk"></div>
         </div>
       </div>`;
 
@@ -213,6 +243,8 @@ export default {
         ? ""
         : "后端这一版的 panel/status 还没上报模型审查计数（guard.stats.reviewed / blocked），上面的「送审 / 审查拦下」按 0 显示。";
 
+      renderPolicy(llmInfo);
+
       el("sCensor").innerHTML = kv([
         ["样式", escapeHtml(styleLabel(censor.style))],
         ["马赛克块大小", `<span class="mono">${escapeHtml(String(censor.block ?? "—"))}</span>`],
@@ -228,14 +260,51 @@ export default {
         ["可选失败策略", modes.length ? modes.map((mode) => escapeHtml(failModeLabel(mode))).join(" · ") : "—"],
       ]);
 
-      el("sCache").innerHTML = kv([
-        ["暂存图片", `<span class="mono">${Number(cache.images) || 0}</span> 张`],
-        ["占用空间", `<span class="mono">${escapeHtml(fmtBytes(cache.bytes || 0))}</span>`],
+      const disk = data.disk || {};
+      el("sDisk").innerHTML = kv([
+        [
+          "剩余空间",
+          disk.total
+            ? `<span class="mono">${escapeHtml(fmtBytes(disk.free || 0))}</span> 可用 / 共 ${escapeHtml(
+                fmtBytes(disk.total),
+              )}`
+            : "读不到",
+        ],
+        [
+          "面板暂存",
+          `${Number(cache.images) || 0} / ${Number(cache.max) || 0} 张 · ${escapeHtml(fmtBytes(cache.bytes || 0))}`,
+        ],
         ["临时目录", `<span class="mono">${escapeHtml(cache.temp_dir || "—")}</span>`],
       ]);
 
       el("sUpdated").textContent = `更新于 ${new Date().toLocaleTimeString()}`;
       el("sUpdated").className = "badge ok";
+    }
+
+    /** 违规事项 → 当前动作：完整 10 项一张表，比塞在「模型审查」的键值里好对照。 */
+    function renderPolicy(info) {
+      const categories = info && Array.isArray(info.categories) ? info.categories : [];
+      const table = el("sPolicy");
+      const empty = el("sPolicyEmpty");
+      el("sPolicyCount").textContent = categories.length ? `${categories.length} 项` : "";
+      if (!categories.length) {
+        table.innerHTML = "";
+        empty.hidden = false;
+        empty.textContent = "没有读到事项策略：后端没上报 llm.categories，或模型审查这一版还没接上。";
+        return;
+      }
+      empty.hidden = true;
+      table.innerHTML = `<thead><tr><th>事项</th><th>命中后的动作</th><th>配置项</th></tr></thead><tbody>${categories
+        .map((item) => {
+          const action = String(item.action || "");
+          const tone = action === "block" ? "bad" : action === "blur" ? "warn" : "ok";
+          return `<tr>
+            <td>${escapeHtml(item.label || item.key || "")}</td>
+            <td><span class="badge ${tone}">${escapeHtml(ACTION_LABELS[action] || action || "—")}</span></td>
+            <td class="mono muted">${escapeHtml(`llm.policy.${item.key || ""}`)}</td>
+          </tr>`;
+        })
+        .join("")}</tbody>`;
     }
 
     async function refresh(manual) {
@@ -257,6 +326,21 @@ export default {
       }
     }
 
+    function stopAuto() {
+      clearTimeout(timer);
+      timer = 0;
+    }
+
+    function schedule() {
+      stopAuto();
+      if (!auto) return;
+      timer = setTimeout(async () => {
+        // 切到别的页时不要继续打接口：pane 被 hidden 就只留着定时器空转
+        if (!root.hidden) await refresh(false);
+        schedule();
+      }, 5000);
+    }
+
     // 失败策略 / 打码样式的中文标签从 describe 拿；拿不到就退回显示枚举值本身
     ctx.describe()
       .then((describe) => {
@@ -272,9 +356,24 @@ export default {
         llm = describe && describe.llm && typeof describe.llm === "object" ? describe.llm : null;
         return refresh(false);
       })
-      .catch(() => refresh(false));
+      .catch(() => refresh(false))
+      .then(schedule);
 
     el("sRefresh").addEventListener("click", () => refresh(true));
     el("sGoSettings").addEventListener("click", () => go("settings"));
+    el("sAuto").addEventListener("click", () => {
+      auto = !auto;
+      el("sAuto").textContent = auto ? "停止自动刷新" : "开启自动刷新";
+      if (auto) {
+        refresh(false).then(schedule);
+      } else {
+        stopAuto();
+      }
+    });
+
+    // 切回本页：补拉一次，并把自动刷新的节奏接上（离开期间定时器还在跑，但不会打接口）
+    onActivate = () => {
+      refresh(false).then(schedule);
+    };
   },
 };
