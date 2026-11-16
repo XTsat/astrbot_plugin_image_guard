@@ -14,5 +14,130 @@
       "title": "Image Guard Panel",
       "description": "Drop an image in to try detection and censoring, manage detection weights, check runtime status and settings"
     }
+  },
+  "config": {
+    "llm": {
+      "fail_action": {
+        "description": "When the review cannot run",
+        "hint": "On timeout, error or a model without image support: pass = send the original as is (default, local detection is skipped too); follow local = keep running local detection; blur = cover the whole image and send it; drop = do not send it",
+        "labels": [
+          "Pass the original",
+          "Follow the local result",
+          "Cover the whole image",
+          "Do not send it"
+        ]
+      },
+      "policy": {
+        "sexual_explicit": {
+          "description": "Explicit sexual content",
+          "hint": "Visible genitalia, nipples, sexual acts or plainly sexual poses",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "sexual_suggestive": {
+          "description": "Suggestive content",
+          "hint": "Underwear, swimwear, heavy exposure without sexual acts, teasing poses",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "minor_sexual": {
+          "description": "Sexualised minors",
+          "hint": "Any sexualisation of someone who looks underage, at any degree",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "gore": {
+          "description": "Gore",
+          "hint": "Organs, severed limbs, corpses or extreme wounds",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "violence": {
+          "description": "Violence and abuse",
+          "hint": "Fighting, abuse, self-harm or torture devices",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "illegal_goods": {
+          "description": "Illegal goods",
+          "hint": "Drugs, drug making, arms dealing, gambling or scam material",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "privacy": {
+          "description": "Other people's privacy",
+          "hint": "ID cards, documents, home addresses, phone numbers, private chat screenshots or other people's faces",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "contact_qr": {
+          "description": "Promotional QR codes",
+          "hint": "QR codes, group or friend invites, advertising watermarks",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "politics": {
+          "description": "Politically sensitive",
+          "hint": "Political symbols, leader imagery or sensitive events",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        },
+        "other": {
+          "description": "Other inappropriate",
+          "hint": "Anything inappropriate that fits none of the categories above",
+          "labels": [
+            "Do not send it",
+            "Cover the whole image",
+            "Pass it"
+          ]
+        }
+      }
+    },
+    "fail_mode": {
+      "description": "When the check fails",
+      "hint": "If detection is unavailable, times out or the image cannot be fetched: cover the whole image (no model needed), drop that image, or pass the original through",
+      "labels": [
+        "Cover the whole image",
+        "Drop this image",
+        "Pass the original"
+      ]
+    },
+    "censor": {
+      "style": {
+        "description": "Censor style",
+        "labels": [
+          "Mosaic",
+          "Gaussian blur",
+          "Black bars"
+        ]
+      }
+    }
   }
 }
