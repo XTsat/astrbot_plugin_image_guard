@@ -77,14 +77,21 @@ export default {
 
     const listRoot = root.querySelector("#mSections");
 
-    // 家族顺序 = 推荐顺序：越靠前越适合本插件的主要场景（二次元出图）
+    // 家族顺序 = 泛化程度：越靠前越适合「不知道群里会发什么图」的通用场景
     const FAMILIES = [
       {
-        key: "anime",
-        title: "二次元检测（推荐）",
+        key: "erax",
+        title: "写实（推荐）",
         intro:
-          "纯二次元 / 同人图训练，召回最高、体积最小、速度最快；短板是没有 make_love 这类场景类别，性交构图会漏。",
-        badge: "默认首选",
+          "真人照片向，带 anus / make_love 这类场景类别，真人图与二次元图都能用——不知道群里会发什么图时选这一族。二次元图上召回比下面的二次元档略低。",
+        badge: "通用首选",
+      },
+      {
+        key: "anime",
+        title: "二次元检测",
+        intro:
+          "纯二次元 / 同人图训练，二次元图召回最高、体积最小、速度最快；短板是没有 make_love 这类场景类别，真人图召回低。群里只发二次元图时选它。",
+        badge: "纯二次元图",
       },
       {
         key: "anime_seg",
@@ -92,13 +99,6 @@ export default {
         intro:
           "按部位分割，框最贴边（局部打码时周围画面保得住），带 anus / vagina 类别；female face / male face 不会被打码。原生 640 / 1280 输入，medium 更准但慢。",
         badge: "框最贴边",
-      },
-      {
-        key: "erax",
-        title: "写实（EraX）",
-        intro:
-          "真人照片向：覆盖 anus / make_love 等场景，二次元图上召回偏低；已经把阈值降到最低仍漏检时，优先换上面的二次元档。",
-        badge: "真人 / 写实图",
       },
     ];
 

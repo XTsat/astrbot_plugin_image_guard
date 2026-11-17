@@ -22,7 +22,7 @@
 
 ### First time you turn it on
 
-It works right after installation and starts **off**, so switch on Image guard (`enable`) in the plugin settings. The first time you enable it, the detection runtime is installed automatically (about 100MB) and the weights are downloaded in the background (default preset `anime_n`, about 12MB); it only takes effect **once that download finishes**, and everything sent before then follows the failure policy (`fail_mode`). Weights live in the `models/` folder of the plugin data directory, and you can also drop your own `.onnx` file there.
+It works right after installation and starts **off**, so switch on Image guard (`enable`) in the plugin settings. The first time you enable it, the detection runtime is installed automatically (about 100MB) and the weights are downloaded in the background (default preset `s_int8`, realistic small int8, about 10MB, which handles both photos and anime art); it only takes effect **once that download finishes**, and everything sent before then follows the failure policy (`fail_mode`). Weights live in the `models/` folder of the plugin data directory, and you can also drop your own `.onnx` file there.
 
 ## Commands
 
@@ -37,7 +37,7 @@ Open “Image Guard Panel” from the plugin detail page in the WebUI. Four tabs
 | Tab | What it does |
 |-----|--------------|
 | Test | Drop / click / paste an image to see the explicit score, the detected boxes and the censor result; change style, block size, padding and the full-image threshold to re-censor on the spot; download the censored file; try a single model-review run |
-| Weights | Presets are grouped into three families (anime detection / anime segmentation / realistic), each stating what it suits and where it falls short; licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
+| Weights | Presets are grouped into three families (realistic / anime detection / anime segmentation), with realistic first because it copes with both photos and anime art, each stating what it suits and where it falls short; licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
 | Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, free disk space and temporary storage usage; a table lists how each of the ten violation categories is handled; **every setting shown here is editable in place** (switch, failure policy, model parameters, model review, the ten category actions, censoring parameters, send limits) and takes effect immediately, so you no longer have to detour to the Settings tab; refreshes every 5 seconds, and you can stop it |
 | Settings | The full configuration form, with the groups (basic / censoring / model & detection / model review) in a left-hand sidebar, including the advanced items the status tab omits (provider override, extra rules, cache TTL, …); saving takes effect immediately, no plugin reload needed |
 
@@ -86,7 +86,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Model preset · 模型档位 (`model.preset`) | string | `anime_n` | Which weights to use. Anime-oriented: `anime_n`, `anime_s`, `anime_seg_n`, `anime_seg_m`; photo-oriented: `m_fp32`, `m_int8`, `s_fp32`, `s_int8`, `n_fp32`, `n_int8` |
+| Model preset · 模型档位 (`model.preset`) | string | `s_int8` | Which weights to use. The realistic family (`s_int8`, `s_fp32`, `m_int8`, `m_fp32`, `n_int8`, `n_fp32`) comes first: it carries scene categories such as anus and make_love and works for both photos and anime art; the anime family (`anime_n`, `anime_s`, `anime_seg_n`, `anime_seg_m`) has higher recall on anime art only |
 | Detection threshold · 检测阈值 (`model.threshold`) | float | 0.03 | Confidence floor for calling something nudity; raise it to censor less but miss more, lower it to be more sensitive |
 | Input size · 推理输入尺寸 (`model.imgsz`) | int | 960 | Size the image is scaled to before inference; larger is slower and finer, and the default 960 gives the tightest boxes on explicit art |
 | Auto-download weights · 缺失时自动下载权重 (`model.auto_download`) | bool | on | Download missing weights automatically; turn it off and you must place the `.onnx` file in `models/` yourself |
@@ -137,4 +137,4 @@ When several categories match, the strictest action wins: do not send > cover wh
 - **A failed check follows the fallback policy**: the whole image is covered and sent by default, never silently passed; switch the failure policy (`fail_mode`) to drop the image or send the original instead
 - **Model review sends images out**: enabling it sends images to the provider you choose (unless it is local or self-hosted) and costs money per call; one image takes about 2 seconds, far slower than local detection, so messages with many images get noticeably slower
 - **Models misjudge**: violation calls are subjective — a normal image may be blocked and a mild violation may slip through; try a few real images in the panel's Test tab before enabling it for real traffic
-- **Only ONNX weights are supported**: anime and doujin art works best with the anime presets (default `anime_n`), which have higher recall and a smaller size; switch to a photo-oriented preset when your traffic is mostly real photos
+- **Only ONNX weights are supported**: the default `s_int8` (realistic family, about 10MB) is the general-purpose choice for both photos and anime art; when your traffic is purely anime or doujin art, switch to an anime preset (`anime_n` etc.) for higher recall and a smaller file

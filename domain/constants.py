@@ -158,13 +158,13 @@ _ERAX_META: Final = {
     "family": "erax",
     "license": "Apache-2.0（上游 EraX-NSFW-V1.0；ONNX 由漫画下载器插件导出）",
     "upstream": "https://huggingface.co/erax-ai/EraX-NSFW-V1.0",
-    "note": "写实照片向：覆盖 anus / make_love 等场景，二次元图上召回偏低",
+    "note": "写实照片向，带 anus / make_love 等场景类别；真人图首选，二次元图上召回略低于二次元档",
 }
 _ANIME_META: Final = {
     "family": "anime",
     "license": "MIT（上游仓库标注）",
     "upstream": "https://huggingface.co/deepghs/anime_censor_detection",
-    "note": "纯二次元 / 同人图训练，召回高、体积小；没有 make_love 这类场景类别",
+    "note": "纯二次元 / 同人图训练，二次元图召回高、体积小；没有 make_love 这类场景类别，真人图召回低",
 }
 _ANIME_SEG_META: Final = {
     "family": "anime_seg",
@@ -223,27 +223,29 @@ def _anime_seg_preset(
 
 NSFW_MODEL_PRESETS: Final[dict[str, NsfwModelPreset]] = {
     "m_fp32": _erax_preset(
-        "erax_nsfw_yolo11m.onnx", "medium · fp32 完整精度（约 77MB，最准最慢）", 80_651_274
+        "erax_nsfw_yolo11m.onnx", "写实 · medium fp32（约 77MB，最准最慢）", 80_651_274
     ),
     "m_int8": _erax_preset(
-        "erax_nsfw_yolo11m_int8.onnx", "medium · int8 量化（约 20MB）", 20_971_520
+        "erax_nsfw_yolo11m_int8.onnx", "写实 · medium int8（约 20MB）", 20_971_520
     ),
     "s_fp32": _erax_preset(
-        "erax_nsfw_yolo11s.onnx", "small · fp32 完整精度（约 36MB）", 37_748_736
+        "erax_nsfw_yolo11s.onnx", "写实 · small fp32（约 36MB）", 37_748_736
     ),
     "s_int8": _erax_preset(
-        "erax_nsfw_yolo11s_int8.onnx", "small · int8 量化（约 10MB）", 10_485_760
+        "erax_nsfw_yolo11s_int8.onnx",
+        "写实 · small int8（约 10MB，默认推荐，真人 / 二次元都能用）",
+        10_485_760,
     ),
     "n_fp32": _erax_preset(
-        "erax_nsfw_yolo11n.onnx", "nano · fp32 完整精度（约 10MB，最省）", 10_485_760
+        "erax_nsfw_yolo11n.onnx", "写实 · nano fp32（约 10MB，最省）", 10_485_760
     ),
     "n_int8": _erax_preset(
-        "erax_nsfw_yolo11n_int8.onnx", "nano · int8 量化（约 3MB）", 3_145_728
+        "erax_nsfw_yolo11n_int8.onnx", "写实 · nano int8（约 3MB）", 3_145_728
     ),
     # 二次元图用这两档：召回比写实模型高得多，而且小得多、快得多
     "anime_n": _anime_preset(
         "anime_censor_v1.0_n.onnx",
-        "二次元 · nano（约 12MB，默认推荐）",
+        "二次元 · nano（约 12MB，纯二次元图最准）",
         12_104_146,
         "censor_detect_v1.0_n/model.onnx",
     ),
@@ -267,21 +269,22 @@ NSFW_MODEL_PRESETS: Final[dict[str, NsfwModelPreset]] = {
         "nsfw-anime-medium-x1280.onnx",
     ),
 }
-DEFAULT_NSFW_MODEL_PRESET: Final = "anime_n"
+DEFAULT_NSFW_MODEL_PRESET: Final = "s_int8"
 NSFW_MODEL_PRESET_KEYS: Final = tuple(NSFW_MODEL_PRESETS)
-# 面板下拉的展示顺序：按「对本插件主场景（二次元出图）的推荐度」排，而不是字典的插入顺序。
-# 写实六档排在后面——它们对二次元图的召回明显更低，不该出现在第一眼看到的位置。
+# 面板下拉的展示顺序：按「泛化程度」排，而不是字典的插入顺序。
+# 写实档（EraX）排在最前：它带 anus / make_love 这类场景类别，真人照片与二次元图都能用，
+# 是「不知道群里会发什么图」时的默认选择；二次元档召回更专一但缺场景类，排在后面。
 NSFW_MODEL_PRESET_ORDER: Final = (
+    "s_int8",
+    "s_fp32",
+    "m_int8",
+    "m_fp32",
+    "n_int8",
+    "n_fp32",
     "anime_n",
     "anime_s",
     "anime_seg_n",
     "anime_seg_m",
-    "m_fp32",
-    "m_int8",
-    "s_fp32",
-    "s_int8",
-    "n_fp32",
-    "n_int8",
 )
 
 # 小于这个体积基本可以断定下到的是错误页而不是权重
