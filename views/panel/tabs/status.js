@@ -1,5 +1,8 @@
-// 状态页：运行时、审核接管情况、计数、模型与打码参数、暂存区占用，一眼看清「为什么没生效」。
-// 接口：GET panel/status（+ 复用 panel/describe 里的标签文案）
+// 状态页：运行时、审核接管、计数、模型与打码参数、暂存区占用，一眼看清「为什么没生效」。
+// 接口：GET panel/status + GET panel/settings（拿各配置项的类型/选项/范围）；改动直接 POST panel/settings。
+//
+// 这一页的定位是「看到就能改」：显示出来的配置项本身就是控件，改完立刻保存并热应用，
+// 不用绕到「设置」页再翻到对应分组。「设置」页仍然是全量表单（含这里没放的进阶项）。
 // 切回本页时由 app.js 调 activate()：离开期间计数可能已经变了，回来先补一次。
 let onActivate = null;
 
@@ -12,25 +15,28 @@ export default {
   },
 
   mount(root, ctx) {
-    const { el, api, toast, escapeHtml, fmtBytes, EP, go } = ctx;
+    const { el, api, toast, escapeHtml, fmtBytes, EP } = ctx;
 
-    // describe 只用来把 blur / mosaic 这些枚举翻成中文，拿不到也不影响本页
-    let labels = { fail_mode: {}, style: {} };
-    // 模型审查的开关 / 提供商 / 失败策略 / 事项策略来自 describe().llm（panel/status 里没有这一段）
+    // schema：path → _conf_schema.json 摊平后的那一项（type/options/labels/slider/value）
+    const state = { schema: new Map(), status: null, describe: null };
+    // describe 里的 llm 段（开关 / 提供商 / 失败策略 / 事项），panel/status 里没有这一段
     let llm = null;
     let loading = false;
     // 自动刷新：页面切走或用户手动停掉就清掉定时器，别让面板在后台一直打接口
     let timer = 0;
     let auto = true;
+    // 正在保存的配置项：同一个 key 不并发提交
+    const saving = new Set();
 
-    /** 模型审查失败策略的中文名：后端只给 local / blur / drop 这三个枚举值。 */
+    /** 模型审查失败策略的中文名（后端没给 labels 时的兜底）。 */
     const LLM_FAIL_ACTION_LABELS = {
+      pass: "漏过（原图照发）",
       local: "按本地结论照发",
       blur: "整张糊",
       drop: "不发这张",
     };
 
-    /** 违规事项的动作 → 中文名；后端没给 action_label 时的兜底。 */
+    /** 违规事项动作的中文名（兜底）。 */
     const ACTION_LABELS = {
       block: "不发这张",
       blur: "整张糊",
@@ -42,7 +48,7 @@ export default {
         <div class="page-head">
           <div>
             <h2>运行状态</h2>
-            <p class="hint">看当前接管了哪些发送入口、通过 / 打码 / 失败 / 拦下的计数，以及权重与打码参数是不是你以为的那套。每 5 秒自动刷新一次。</p>
+            <p class="hint">这里显示的配置项可以直接改，改完立即生效，不用去「设置」页。每 5 秒自动刷新一次。</p>
           </div>
           <div class="row-actions">
             <span id="sUpdated" class="badge"></span>
@@ -53,9 +59,9 @@ export default {
 
         <div class="banner" id="sOffBanner" hidden>
           <b>审核当前是关闭状态，面板仍可用于测试。</b>
-          关闭时插件不接管任何发送：所有图片原样发出。要真正生效，去「设置」页把「出图审核」打开。
+          关闭时插件不接管任何发送：所有图片原样发出。
           <span class="spacer"></span>
-          <button id="sGoSettings" type="button">去设置打开</button>
+          <button id="sEnableNow" type="button">直接打开审核</button>
         </div>
 
         <div class="stats" id="sStats"></div>
@@ -66,19 +72,31 @@ export default {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>审核接管</h2></div>
-          <div class="defs" id="sGuard"></div>
+          <div class="card-head">
+            <h2>审核接管</h2>
+            <span class="muted-line">改完立即生效</span>
+          </div>
+          <div class="defs" id="sGuardControls"></div>
+          <div class="defs" id="sGuard" style="margin-top: var(--sp-3)"></div>
           <div id="sClassesWrap" style="margin-top: var(--sp-3)"></div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>模型</h2></div>
-          <div class="defs" id="sModel"></div>
+          <div class="card-head">
+            <h2>模型</h2>
+            <span class="muted-line">换档位会重建检测器</span>
+          </div>
+          <div class="defs" id="sModelControls"></div>
+          <div class="defs" id="sModel" style="margin-top: var(--sp-3)"></div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>模型审查</h2></div>
-          <div class="defs" id="sLlm"></div>
+          <div class="card-head">
+            <h2>模型审查</h2>
+            <span class="muted-line">整张图交给能看图的模型判断</span>
+          </div>
+          <div class="defs" id="sLlmControls"></div>
+          <div class="defs" id="sLlm" style="margin-top: var(--sp-3)"></div>
           <div class="hint" id="sLlmNote"></div>
         </div>
 
@@ -87,7 +105,7 @@ export default {
             <h2>违规事项与动作</h2>
             <span class="muted-line" id="sPolicyCount"></span>
           </div>
-          <p class="legend">模型命中哪一类就按哪一列的动作处理；多类同时命中取最严的一档。逐项改动去「设置 → 模型审查 → 违规事项与动作」。</p>
+          <p class="legend">模型命中哪一类就按哪一列的动作处理；多类同时命中取最严的一档。下拉直接改，立即生效。</p>
           <div class="table-scroll">
             <table class="data-table" id="sPolicy"></table>
           </div>
@@ -95,13 +113,20 @@ export default {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>打码参数</h2></div>
-          <div class="defs" id="sCensor"></div>
+          <div class="card-head">
+            <h2>打码参数</h2>
+            <span class="muted-line">只糊检出的部位</span>
+          </div>
+          <div class="defs" id="sCensorControls"></div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>发送守卫</h2></div>
-          <div class="defs" id="sSendGuard"></div>
+          <div class="card-head">
+            <h2>发送守卫</h2>
+            <span class="muted-line">单条消息与单张图的上限</span>
+          </div>
+          <div class="defs" id="sSendGuardControls"></div>
+          <div class="defs" id="sSendGuard" style="margin-top: var(--sp-3)"></div>
         </div>
 
         <div class="card">
@@ -118,12 +143,283 @@ export default {
     const stat = (label, value, tone) =>
       `<div class="stat"><span>${label}</span><b class="${tone || ""}">${value}</b></div>`;
 
+    // ---- schema 驱动的控件 ----
+
+    const entryOf = (path) => state.schema.get(path) || null;
+
+    /** 下拉：有 options 就用 schema 的 labels 配上，没有就退回给定标签。 */
+    function selectControl(path, current, fallbackLabels) {
+      const entry = entryOf(path);
+      const options = (entry && Array.isArray(entry.options) ? entry.options : []).map(String);
+      const labels = entry && Array.isArray(entry.labels) ? entry.labels : [];
+      if (!options.length) return escapeHtml(String(current ?? ""));
+      const body = options
+        .map((value, index) => {
+          const text = labels[index] || (fallbackLabels && fallbackLabels[value]) || value;
+          const same = String(value) === String(current);
+          return `<option value="${escapeHtml(value)}"${same ? " selected" : ""}>${escapeHtml(text)}</option>`;
+        })
+        .join("");
+      return `<select data-path="${escapeHtml(path)}">${body}</select>`;
+    }
+
+    /** 数字：有 slider 就给「滑块 + 数字框」，与设置页同一套交互。 */
+    function numberControl(path, current) {
+      const entry = entryOf(path);
+      const type = String((entry && entry.type) || "int");
+      const slider = (entry && entry.slider) || null;
+      const step = (slider && slider.step) || (type === "float" ? 0.01 : 1);
+      const value = current === undefined || current === null ? "" : current;
+      const min = slider && slider.min !== undefined ? ` min="${Number(slider.min)}"` : "";
+      const max = slider && slider.max !== undefined ? ` max="${Number(slider.max)}"` : "";
+      const number = `<input type="number" data-path="${escapeHtml(path)}" step="${step}"${min}${max} value="${escapeHtml(
+        value,
+      )}" />`;
+      if (!slider || slider.min === undefined || slider.max === undefined) return number;
+      return `<span class="inline-control">
+        <input type="range" data-slider-for="${escapeHtml(path)}" min="${Number(slider.min)}" max="${Number(
+        slider.max,
+      )}" step="${step}" value="${escapeHtml(value)}" />
+        ${number}
+      </span>`;
+    }
+
+    /** 开关。 */
+    function boolControl(path, current) {
+      const on = Boolean(current);
+      return `<label class="check-inline"><input type="checkbox" data-path="${escapeHtml(
+        path,
+      )}"${on ? " checked" : ""} /> <span>${on ? "已开启" : "已关闭"}</span></label>`;
+    }
+
+    /** 一行「标签 + 控件」。 */
+    function controlRow(label, path, html) {
+      return `<div class="def" data-row="${escapeHtml(path)}"><span>${escapeHtml(label)}</span><div>${html}</div></div>`;
+    }
+
+    /** 模型档位下拉：schema 里没有 options（档位是运行时才知道的），用 describe().options.presets。 */
+    function presetControl(current) {
+      const options = (state.describe && state.describe.options && state.describe.options.presets) || [];
+      if (!options.length) return escapeHtml(String(current ?? "—"));
+      const body = options
+        .map((item) => {
+          const value = String(item.value || "");
+          const text = `${item.label || value}${item.installed ? "" : "（未安装）"}`;
+          return `<option value="${escapeHtml(value)}"${value === String(current) ? " selected" : ""}>${escapeHtml(
+            text,
+          )}</option>`;
+        })
+        .join("");
+      return `<select data-path="model.preset">${body}</select>`;
+    }
+
+    /** 渲染全部可编辑控件（只在 schema / describe 变化时重建，自动刷新不碰它们）。 */
+    function renderControls() {
+      const status = state.status || {};
+      const guard = status.guard || {};
+      const model = status.model || {};
+      const censor = status.censor || {};
+      const sendGuard = status.send_guard || {};
+      const llmInfo = llm || {};
+      const currentLlmEnable = llmInfo.enabled;
+
+      el("sGuardControls").innerHTML = [
+        controlRow("出图审核", "enable", boolControl("enable", guard.enabled)),
+        controlRow("审核失败时", "fail_mode", selectControl("fail_mode", guard.fail_mode)),
+      ].join("");
+
+      el("sModelControls").innerHTML = [
+        controlRow("模型档位", "model.preset", presetControl(model.preset)),
+        controlRow("检测阈值", "model.threshold", numberControl("model.threshold", model.threshold)),
+        controlRow("输入尺寸", "model.imgsz", numberControl("model.imgsz", model.imgsz)),
+      ].join("");
+
+      el("sLlmControls").innerHTML = [
+        controlRow("模型审查", "llm.enable", boolControl("llm.enable", currentLlmEnable)),
+        controlRow("用哪个提供商", "llm.provider_id", selectControl("llm.provider_id", llmInfo.provider_id)),
+        controlRow("审查失败时", "llm.fail_action", selectControl("llm.fail_action", llmInfo.fail_action)),
+      ].join("");
+
+      el("sCensorControls").innerHTML = [
+        controlRow("打码样式", "censor.style", selectControl("censor.style", censor.style)),
+        controlRow("马赛克块大小", "censor.block", numberControl("censor.block", censor.block)),
+        controlRow("打码框外扩", "censor.padding", numberControl("censor.padding", censor.padding)),
+        controlRow("整张打码阈值", "censor.full_area", numberControl("censor.full_area", censor.full_area)),
+      ].join("");
+
+      el("sSendGuardControls").innerHTML = [
+        controlRow("单张超时（秒）", "timeout", numberControl("timeout", sendGuard.timeout)),
+        controlRow("单条最多审（张）", "max_images", numberControl("max_images", sendGuard.max_images)),
+        controlRow("拦下后补提示", "notice", boolControl("notice", sendGuard.notice)),
+      ].join("");
+
+      renderPolicy(llmInfo);
+      bindSliderLinks();
+    }
+
+    /** 滑块 ↔ 数字框联动：只改显示，提交值以数字框为准。 */
+    function bindSliderLinks() {
+      root.querySelectorAll("input[data-slider-for]").forEach((range) => {
+        const path = range.dataset.sliderFor;
+        const number = root.querySelector(`input[type="number"][data-path="${path}"]`);
+        if (!number) return;
+        range.addEventListener("input", () => {
+          number.value = range.value;
+        });
+        number.addEventListener("change", () => {
+          range.value = number.value;
+        });
+      });
+    }
+
+    /** 违规事项表：每行一个下拉，动作选项来自 schema 的 llm.policy.<key>。 */
+    function renderPolicy(info) {
+      const table = el("sPolicy");
+      const empty = el("sPolicyEmpty");
+      const categories = info && Array.isArray(info.categories) ? info.categories : [];
+      el("sPolicyCount").textContent = categories.length ? `${categories.length} 项` : "";
+      if (!categories.length) {
+        table.innerHTML = "";
+        empty.hidden = false;
+        empty.textContent = "没有读到事项策略：后端没上报 llm.categories，或模型审查这一版还没接上。";
+        return;
+      }
+      empty.hidden = true;
+      table.innerHTML = `<thead><tr><th>事项</th><th>命中后的动作</th><th>配置项</th></tr></thead><tbody>${categories
+        .map((item) => {
+          const path = `llm.policy.${item.key}`;
+          return `<tr data-row="${escapeHtml(path)}">
+            <td>${escapeHtml(item.label || item.key || "")}</td>
+            <td>${selectControl(path, item.action, ACTION_LABELS)}</td>
+            <td class="mono muted">${escapeHtml(path)}</td>
+          </tr>`;
+        })
+        .join("")}</tbody>`;
+    }
+
+    // ---- 保存 ----
+
+    /** 控件事件 → 立即保存那一项；失败要把控件回滚成后端的真实值。 */
+    function readControl(node) {
+      if (node.type === "checkbox") return node.checked;
+      return node.value;
+    }
+
+    function markRow(path, tone) {
+      const row = root.querySelector(`[data-row="${path}"]`);
+      if (!row) return;
+      row.classList.toggle("saving", tone === "saving");
+      row.classList.toggle("saved", tone === "ok");
+      row.classList.toggle("failed", tone === "bad");
+      if (tone === "saving") row.dataset.note = "保存中…";
+      else if (tone === "ok") row.dataset.note = "已保存";
+      else if (tone === "bad") row.dataset.note = "保存失败";
+      else delete row.dataset.note;
+    }
+
+    async function saveValue(path, value) {
+      if (saving.has(path)) return;
+      saving.add(path);
+      markRow(path, "saving");
+      try {
+        const data = await api.post(EP.settings, { values: { [path]: value } });
+        applySchema(data);
+        // 别的页可能也缓存了这份配置：让它们下次激活时重读
+        ctx.shared.configRev = (ctx.shared.configRev || 0) + 1;
+        markRow(path, "ok");
+        toast("已保存并生效");
+        // 只重刷这一行与只读区：整块重建会把用户刚点的下拉抢走焦点
+        await reloadMeta();
+        await refresh(false);
+        syncControl(path);
+      } catch (err) {
+        // 失败：只把这一行标红并回滚它的值，不重建整块——重建会把用户正在操作的控件换掉
+        await loadSchema().catch(() => {});
+        syncControl(path);
+        markRow(path, "bad");
+        toast(`保存失败：${err && err.message ? err.message : err}`, true);
+      } finally {
+        saving.delete(path);
+      }
+    }
+
+    /** 按最新的后端值把某一项控件同步回去（别的页改过、或后端做了收敛时）。 */
+    function syncControl(path) {
+      const node = root.querySelector(`[data-path="${path}"]`);
+      if (!node) return;
+      const entry = entryOf(path);
+      const value = entry ? entry.value : undefined;
+      if (node.type === "checkbox") {
+        const on = Boolean(value);
+        node.checked = on;
+        const text = node.parentElement && node.parentElement.querySelector("span");
+        if (text) text.textContent = on ? "已开启" : "已关闭";
+        return;
+      }
+      if (value === undefined || value === null) return;
+      if (String(node.value) !== String(value)) node.value = String(value);
+      const range = root.querySelector(`input[data-slider-for="${path}"]`);
+      if (range) range.value = String(value);
+    }
+
+    // 事件委托：change 统一处理（下拉、勾选、数字框失焦都走它）
+    root.addEventListener("change", (event) => {
+      const node = event.target.closest("[data-path]");
+      if (!node) return;
+      // 勾选框右边那句「已开启/已关闭」跟着勾选状态走，别等重绘
+      if (node.type === "checkbox") {
+        const text = node.parentElement && node.parentElement.querySelector("span");
+        if (text) text.textContent = node.checked ? "已开启" : "已关闭";
+      }
+      saveValue(node.dataset.path, readControl(node));
+    });
+    // 数字框按回车直接提交，不必等失焦
+    root.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      const node = event.target.closest('input[type="number"][data-path]');
+      if (!node) return;
+      event.preventDefault();
+      saveValue(node.dataset.path, node.value);
+    });
+
+    // ---- 数据 ----
+
+    function applySchema(data) {
+      state.schema = new Map(((data && data.schema) || []).map((item) => [item.path, item]));
+    }
+
+    async function loadSchema() {
+      const data = await api.get(EP.settings);
+      applySchema(data);
+    }
+
+    /** describe 的缓存要跟着配置走：改完 llm.enable 之后这里必须看到新值。 */
+    async function reloadMeta() {
+      ctx.shared.describe = null;
+      try {
+        state.describe = await ctx.describe();
+      } catch {
+        state.describe = null;
+      }
+      llm = state.describe && state.describe.llm && typeof state.describe.llm === "object" ? state.describe.llm : null;
+    }
+
+    // ---- 渲染（只刷只读部分） ----
+
     function failModeLabel(value) {
-      return labels.fail_mode[value] || value || "—";
+      const entry = entryOf("fail_mode");
+      const options = (entry && entry.options) || [];
+      const labels = (entry && entry.labels) || [];
+      const index = options.findIndex((item) => String(item) === String(value));
+      return (index >= 0 && labels[index]) || value || "—";
     }
 
     function styleLabel(value) {
-      return labels.style[value] || value || "—";
+      const entry = entryOf("censor.style");
+      const options = (entry && entry.options) || [];
+      const labels = (entry && entry.labels) || [];
+      const index = options.findIndex((item) => String(item) === String(value));
+      return (index >= 0 && labels[index]) || value || "—";
     }
 
     /** 提供商：配了 provider_id 就显示它（能查到再补一个模型名），留空就是「当前会话默认」。 */
@@ -137,6 +433,7 @@ export default {
     }
 
     function render(data) {
+      state.status = data;
       const runtime = data.runtime || {};
       const guard = data.guard || {};
       const stats = guard.stats || {};
@@ -147,11 +444,9 @@ export default {
       const enabled = Boolean(guard.enabled);
       const llmInfo = llm || {};
       const llmEnabled = Boolean(llmInfo.enabled);
-      // 模型审查计数：这一版的 panel/status 可能还没上报，缺字段按 0 显示（不显示 undefined）
       const reviewed = Number(stats.reviewed ?? 0) || 0;
       const blocked = Number(stats.blocked ?? 0) || 0;
       const llmCountReported = stats.reviewed !== undefined && stats.blocked !== undefined;
-      const policyCount = Array.isArray(llmInfo.categories) ? llmInfo.categories.length : 0;
 
       el("sOffBanner").hidden = enabled;
 
@@ -184,24 +479,17 @@ export default {
       ]);
 
       el("sGuard").innerHTML = kv([
-        [
-          "出图审核",
-          enabled ? '<span class="badge ok">已开启</span>' : '<span class="badge warn">已关闭</span>',
-        ],
-        ["失败策略", escapeHtml(failModeLabel(guard.fail_mode))],
         ["已接管发送入口", `<span class="mono">${Number(guard.entries) || 0}</span> 个`],
         [
           "Context.send_message",
-          guard.context_hook
-            ? '<span class="badge ok">已接管</span>'
-            : '<span class="badge">未接管</span>',
+          guard.context_hook ? '<span class="badge ok">已接管</span>' : '<span class="badge">未接管</span>',
         ],
         ["计数", `通过 ${Number(stats.passed) || 0} · 打码 ${Number(stats.censored) || 0} · 失败 ${
           Number(stats.failed) || 0
         } · 拦下 ${Number(stats.dropped) || 0}`],
+        ["失败策略", escapeHtml(failModeLabel(guard.fail_mode))],
       ]);
 
-      // 被接管的类名清单可能几十条：默认折叠，展开再看
       const classes = Array.isArray(guard.classes) ? guard.classes : [];
       el("sClassesWrap").innerHTML = classes.length
         ? `<details class="collapse">
@@ -219,45 +507,31 @@ export default {
 
       el("sModel").innerHTML = kv([
         [
-          "档位",
-          `<span class="mono">${escapeHtml(model.preset || "—")}</span>${
-            model.installed === false ? ' <span class="badge warn">未安装</span>' : ""
-          }`,
+          "权重状态",
+          model.installed === false
+            ? '<span class="badge warn">未安装</span>'
+            : '<span class="badge ok">已就位</span>',
         ],
         ["权重路径", `<span class="mono">${escapeHtml(model.path || "—")}</span>`],
-        ["检测阈值", `<span class="mono">${escapeHtml(String(model.threshold ?? "—"))}</span>`],
-        ["输入尺寸", `<span class="mono">${escapeHtml(String(model.imgsz ?? "—"))}</span>`],
       ]);
 
       el("sLlm").innerHTML = kv([
-        [
-          "模型审查",
-          llmEnabled ? '<span class="badge ok">已开启</span>' : '<span class="badge warn">已关闭</span>',
-        ],
         ["提供商", escapeHtml(providerLabel(llmInfo))],
-        ["失败策略", escapeHtml(LLM_FAIL_ACTION_LABELS[llmInfo.fail_action] || llmInfo.fail_action || "—")],
         ["计数", `送审 ${reviewed} 张 · 拦下 ${blocked} 张`],
-        ["事项策略", policyCount ? `${policyCount} 项，可在「设置」页逐项调整` : "—"],
+        ["事项策略", Array.isArray(llmInfo.categories) ? `${llmInfo.categories.length} 项（见下表）` : "—"],
       ]);
       el("sLlmNote").textContent = llmCountReported
         ? ""
         : "后端这一版的 panel/status 还没上报模型审查计数（guard.stats.reviewed / blocked），上面的「送审 / 审查拦下」按 0 显示。";
 
-      renderPolicy(llmInfo);
-
-      el("sCensor").innerHTML = kv([
-        ["样式", escapeHtml(styleLabel(censor.style))],
-        ["马赛克块大小", `<span class="mono">${escapeHtml(String(censor.block ?? "—"))}</span>`],
-        ["外扩像素", `<span class="mono">${escapeHtml(String(censor.padding ?? "—"))}</span>`],
-        ["整张打码阈值", `<span class="mono">${escapeHtml(String(censor.full_area ?? "—"))}</span>`],
-      ]);
-
-      const modes = Array.isArray(sendGuard.fail_modes) ? sendGuard.fail_modes : [];
       el("sSendGuard").innerHTML = kv([
-        ["单张超时", `<span class="mono">${escapeHtml(String(sendGuard.timeout ?? "—"))}</span> 秒`],
-        ["单条最多审", `<span class="mono">${escapeHtml(String(sendGuard.max_images ?? "—"))}</span> 张`],
-        ["拦下后补提示", sendGuard.notice ? "开" : "关"],
-        ["可选失败策略", modes.length ? modes.map((mode) => escapeHtml(failModeLabel(mode))).join(" · ") : "—"],
+        ["打码样式", escapeHtml(styleLabel(censor.style))],
+        [
+          "可选失败策略",
+          (Array.isArray(sendGuard.fail_modes) ? sendGuard.fail_modes : [])
+            .map((mode) => escapeHtml(failModeLabel(mode)))
+            .join(" · ") || "—",
+        ],
       ]);
 
       const disk = data.disk || {};
@@ -279,32 +553,6 @@ export default {
 
       el("sUpdated").textContent = `更新于 ${new Date().toLocaleTimeString()}`;
       el("sUpdated").className = "badge ok";
-    }
-
-    /** 违规事项 → 当前动作：完整 10 项一张表，比塞在「模型审查」的键值里好对照。 */
-    function renderPolicy(info) {
-      const categories = info && Array.isArray(info.categories) ? info.categories : [];
-      const table = el("sPolicy");
-      const empty = el("sPolicyEmpty");
-      el("sPolicyCount").textContent = categories.length ? `${categories.length} 项` : "";
-      if (!categories.length) {
-        table.innerHTML = "";
-        empty.hidden = false;
-        empty.textContent = "没有读到事项策略：后端没上报 llm.categories，或模型审查这一版还没接上。";
-        return;
-      }
-      empty.hidden = true;
-      table.innerHTML = `<thead><tr><th>事项</th><th>命中后的动作</th><th>配置项</th></tr></thead><tbody>${categories
-        .map((item) => {
-          const action = String(item.action || "");
-          const tone = action === "block" ? "bad" : action === "blur" ? "warn" : "ok";
-          return `<tr>
-            <td>${escapeHtml(item.label || item.key || "")}</td>
-            <td><span class="badge ${tone}">${escapeHtml(ACTION_LABELS[action] || action || "—")}</span></td>
-            <td class="mono muted">${escapeHtml(`llm.policy.${item.key || ""}`)}</td>
-          </tr>`;
-        })
-        .join("")}</tbody>`;
     }
 
     async function refresh(manual) {
@@ -341,26 +589,33 @@ export default {
       }, 5000);
     }
 
-    // 失败策略 / 打码样式的中文标签从 describe 拿；拿不到就退回显示枚举值本身
-    ctx.describe()
-      .then((describe) => {
-        const options = (describe && describe.options) || {};
-        labels = {
-          fail_mode: Object.fromEntries(
-            (options.fail_modes || []).map((item) => [item.value, item.label || item.value]),
-          ),
-          style: Object.fromEntries(
-            (options.styles || []).map((item) => [item.value, item.label || item.value]),
-          ),
-        };
-        llm = describe && describe.llm && typeof describe.llm === "object" ? describe.llm : null;
-        return refresh(false);
-      })
-      .catch(() => refresh(false))
-      .then(schedule);
+    // ---- 启动 ----
+
+    async function boot() {
+      await Promise.all([
+        loadSchema().catch((err) => {
+          toast(`读配置失败：${err && err.message ? err.message : err}`, true);
+          state.schema = new Map();
+        }),
+        reloadMeta().catch(() => {
+          llm = null;
+        }),
+        refresh(false),
+      ]);
+      if (!state.describe) state.describe = ctx.shared.describe;
+      llm = state.describe && state.describe.llm && typeof state.describe.llm === "object" ? state.describe.llm : null;
+      renderControls();
+      if (state.status) render(state.status);
+    }
 
     el("sRefresh").addEventListener("click", () => refresh(true));
-    el("sGoSettings").addEventListener("click", () => go("settings"));
+    el("sEnableNow").addEventListener("click", () => {
+      const box = root.querySelector('input[data-path="enable"]');
+      if (box && !box.checked) {
+        box.checked = true;
+        saveValue("enable", true);
+      }
+    });
     el("sAuto").addEventListener("click", () => {
       auto = !auto;
       el("sAuto").textContent = auto ? "停止自动刷新" : "开启自动刷新";
@@ -375,5 +630,12 @@ export default {
     onActivate = () => {
       refresh(false).then(schedule);
     };
+
+    boot()
+      .then(schedule)
+      .catch((err) => {
+        el("sUpdated").textContent = `初始化失败：${err && err.message ? err.message : err}`;
+        el("sUpdated").className = "badge bad";
+      });
   },
 };

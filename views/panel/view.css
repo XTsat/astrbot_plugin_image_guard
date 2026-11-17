@@ -792,8 +792,29 @@ details.collapse > .collapse-body { display: grid; gap: 2px; padding-top: var(--
 .def:last-child { border-bottom: 0; }
 .def > span:first-child { color: var(--muted); }
 .def > div { min-width: 0; overflow-wrap: anywhere; }
+/* 状态页的就地编辑：值列里直接放控件，控件不许把行撑高或撑宽 */
+.def > div > select,
+.def > div > input[type="number"] { max-width: 260px; }
+.def > div > .check-inline { min-height: var(--ctl-h); }
+.def > div > .inline-control { display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; }
+.def > div > .inline-control > input[type="range"] { width: clamp(80px, 10vw, 140px); }
+.def > div > .inline-control > input[type="number"] { width: 82px; text-align: right; }
+/* 保存结果：只在保存中/刚存完/失败时露一句话，平时不占位 */
+.def.saving, .def.saved, .def.failed { position: relative; }
+.def[data-note]::after {
+  content: attr(data-note);
+  margin-left: var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.def.saved::after { color: var(--ok); }
+.def.failed::after { color: var(--bad); }
+/* 表格里的下拉：行高要稳，别因为 select 比文字高把整张表撑开 */
+.data-table td > select { min-height: 26px; max-width: 200px; }
 @media (max-width: 620px) {
   .def { grid-template-columns: 1fr; gap: 2px; }
+  .def[data-note]::after { margin-left: var(--sp-2); }
 }
 
 /* ---- 权重条目：文件名、类别、许可都是长短不一的自由文本，用条目而非表格 ---- */

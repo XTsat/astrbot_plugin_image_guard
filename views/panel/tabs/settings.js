@@ -346,6 +346,35 @@ export default {
     el("cfgSave").addEventListener("click", save);
     el("cfgReload").addEventListener("click", load);
 
+    // 别的页存过配置就重读：本页开着时用户可能在状态页改过同一项。
+    // 有未保存改动时不覆盖，免得把用户正在编辑的内容冲掉。
+    let seenRev = ctx.shared.configRev || 0;
+    this._syncIfStale = () => {
+      const rev = ctx.shared.configRev || 0;
+      if (rev === seenRev) return;
+      seenRev = rev;
+      if (hasDirty()) {
+        el("cfgNote").textContent = "状态页刚改过配置；本页有未保存的改动，先点「重读」再看最新值。";
+        return;
+      }
+      load();
+    };
+
+    function hasDirty() {
+      const current = collect();
+      return Object.entries(current).some(
+        ([path, value]) => String(value) !== String(state.baseline[path] ?? ""),
+      );
+    }
+
     load();
+  },
+
+  /**
+   * 切回本页时，如果别的页（状态页）在这期间存过配置，重读一遍——
+   * 否则这里的表单会停在旧值上，用户会以为状态页的改动没生效。
+   */
+  activate() {
+    if (typeof this._syncIfStale === "function") this._syncIfStale();
   },
 };

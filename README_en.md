@@ -38,8 +38,8 @@ Open “Image Guard Panel” from the plugin detail page in the WebUI. Four tabs
 |-----|--------------|
 | Test | Drop / click / paste an image to see the explicit score, the detected boxes and the censor result; change style, block size, padding and the full-image threshold to re-censor on the spot; download the censored file; try a single model-review run |
 | Weights | Presets are grouped into three families (anime detection / anime segmentation / realistic), each stating what it suits and where it falls short; licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
-| Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, free disk space and temporary storage usage; a table lists how each of the ten violation categories is handled; refreshes every 5 seconds, and you can stop it |
-| Settings | A graphical form over the same options as below, with the groups (basic / censoring / model & detection / model review) in a left-hand sidebar; saving takes effect immediately, no plugin reload needed |
+| Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, free disk space and temporary storage usage; a table lists how each of the ten violation categories is handled; **every setting shown here is editable in place** (switch, failure policy, model parameters, model review, the ten category actions, censoring parameters, send limits) and takes effect immediately, so you no longer have to detour to the Settings tab; refreshes every 5 seconds, and you can stop it |
+| Settings | The full configuration form, with the groups (basic / censoring / model & detection / model review) in a left-hand sidebar, including the advanced items the status tab omits (provider override, extra rules, cache TTL, …); saving takes effect immediately, no plugin reload needed |
 
 The panel works even when the guard is off, so you can try detection and censoring before enabling it.
 

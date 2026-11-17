@@ -94,7 +94,7 @@ const ctx = {
     selectTab(tabId);
   },
   /** 各页共享的只读快照：describe 只取一次。 */
-  shared: { describe: null },
+  shared: { describe: null, configRev: 0 },
 };
 
 /** 统一的 describe 缓存：首屏元信息各页都要用，只请求一次。 */
