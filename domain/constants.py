@@ -269,6 +269,20 @@ NSFW_MODEL_PRESETS: Final[dict[str, NsfwModelPreset]] = {
 }
 DEFAULT_NSFW_MODEL_PRESET: Final = "anime_n"
 NSFW_MODEL_PRESET_KEYS: Final = tuple(NSFW_MODEL_PRESETS)
+# 面板下拉的展示顺序：按「对本插件主场景（二次元出图）的推荐度」排，而不是字典的插入顺序。
+# 写实六档排在后面——它们对二次元图的召回明显更低，不该出现在第一眼看到的位置。
+NSFW_MODEL_PRESET_ORDER: Final = (
+    "anime_n",
+    "anime_s",
+    "anime_seg_n",
+    "anime_seg_m",
+    "m_fp32",
+    "m_int8",
+    "s_fp32",
+    "s_int8",
+    "n_fp32",
+    "n_int8",
+)
 
 # 小于这个体积基本可以断定下到的是错误页而不是权重
 NSFW_MIN_MODEL_BYTES: Final = 1024 * 1024
@@ -357,6 +371,7 @@ __all__ = [
     "NSFW_MIN_MODEL_BYTES",
     "NSFW_MODEL_PRESETS",
     "NSFW_MODEL_PRESET_KEYS",
+    "NSFW_MODEL_PRESET_ORDER",
     "NSFW_THRESHOLD_RANGE",
     "NsfwModelPreset",
     "PANEL_IMGSZ_CHOICES",

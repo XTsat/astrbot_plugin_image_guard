@@ -101,7 +101,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Model review · 模型审查 (`llm.enable`) | bool | off | Judge every image with a vision-capable model before sending. **Images are uploaded to the provider you pick** (local or self-hosted models stay on your machine) |
-| Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image; empty means the current session model. It must accept images — a text-only model fails immediately |
+| Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image, picked from the providers you have configured (empty means the current session model). It must accept images — a text-only model fails immediately |
 | Model name · 模型名 (`llm.model`) | string | empty | Optional override of the provider's default model |
 | Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
 | Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |

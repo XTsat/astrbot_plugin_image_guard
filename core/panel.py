@@ -51,6 +51,7 @@ from ..domain.constants import (
     MAX_CENSOR_BOXES,
     NSFW_MIN_MODEL_BYTES,
     NSFW_MODEL_PRESETS,
+    NSFW_MODEL_PRESET_ORDER,
     NSFW_THRESHOLD_RANGE,
     PANEL_IMGSZ_CHOICES,
     PANEL_MAX_CENSORED_PER_IMAGE,
@@ -247,7 +248,8 @@ class PanelService:
                         "installed": self._preset_path(key) is not None,
                         "filename": spec.filename,
                     }
-                    for key, spec in NSFW_MODEL_PRESETS.items()
+                    for key in NSFW_MODEL_PRESET_ORDER
+                    if (spec := NSFW_MODEL_PRESETS.get(key)) is not None
                 ],
                 "imgsz_choices": [int(item) for item in PANEL_IMGSZ_CHOICES],
                 "threshold_range": list(NSFW_THRESHOLD_RANGE),
