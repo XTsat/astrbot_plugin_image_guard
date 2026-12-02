@@ -5,6 +5,7 @@ short_desc: 出图先本地检测，只糊检出部位，检测不可用不静�
 version: v0.1.0
 author: XTsat
 repo: https://github.com/XTsat/astrbot_plugin_image_guard
+category: media
 tags:
   - 出图
   - 图片

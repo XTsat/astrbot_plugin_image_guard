@@ -47,6 +47,8 @@ The panel works even when the guard is off, so you can try detection and censori
 
 Change these on the plugin settings page in the WebUI; they take effect immediately, no restart needed.
 
+There are four blocks below: top-level settings (five loose options that stay ungrouped in the WebUI) plus three groups (censoring, model and detection, model review). Each heading matches a group in the WebUI.
+
 ### Top-level settings
 
 | Option | Type | Default | Description |
@@ -55,7 +57,7 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 | When the check fails · 审核失败时 (`fail_mode`) | string | cover whole image | What to do when detection is unavailable, times out or the image cannot be fetched: cover the whole image and send it (no model needed), drop that image, or send the original |
 
 <details>
-<summary>Pacing and notices (3 options)</summary>
+<summary>Top-level settings (the other 3 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -95,13 +97,16 @@ Change these on the plugin settings page in the WebUI; they take effect immediat
 
 ### Model review (`llm`)
 
-<details>
-<summary>Model review (9 options + 10 violation categories)</summary>
-
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Model review · 模型审查 (`llm.enable`) | bool | off | Judge every image with a vision-capable model before sending. **Images are uploaded to the provider you pick** (local or self-hosted models stay on your machine) |
 | Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image, picked from the providers you have configured (empty means the current session model). It must accept images — a text-only model fails immediately |
+
+<details>
+<summary>Model review (the other 7 options + 10 violation categories)</summary>
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
 | Model name · 模型名 (`llm.model`) | string | empty | Optional override of the provider's default model |
 | Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
 | Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |

@@ -28,6 +28,8 @@
   },
   "censor": {
     "type": "object", "description": "打码",
+    "hint": "检出部位怎么糊：样式、块大小、外扩像素与整张糊的面积阈值",
+    "collapsed": true,
     "items": {
       "style": {"type": "string", "description": "打码样式", "default": "mosaic",
                 "options": ["mosaic", "blur", "bar"], "labels": ["马赛克", "高斯模糊", "黑条"]},

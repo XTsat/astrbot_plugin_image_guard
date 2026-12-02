@@ -17,6 +17,8 @@
   },
   "config": {
     "llm": {
+      "description": "Model review",
+      "hint": "Judge violations with an image-capable model; images are uploaded to the provider you pick",
       "fail_action": {
         "description": "When the review cannot run",
         "hint": "On timeout, error or a model without image support: pass = send the original as is (default, local detection is skipped too); follow local = keep running local detection; blur = cover the whole image and send it; drop = do not send it",
@@ -129,7 +131,13 @@
         "Pass the original"
       ]
     },
+    "model": {
+      "description": "Model and detection",
+      "hint": "Which weights to use, plus the detection threshold and inference size"
+    },
     "censor": {
+      "description": "Censoring",
+      "hint": "How detected areas are covered: style, block size, padding and the full-image area threshold",
       "style": {
         "description": "Censor style",
         "labels": [
