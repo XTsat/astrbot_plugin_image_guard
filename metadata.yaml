@@ -6,7 +6,7 @@ version: v0.2.0
 author: XTsat
 repo: https://github.com/XTsat/astrbot_plugin_image_guard
 astrbot_version: ">=4.30.4"
-category: media
+category: utility
 tags:
   - 出图
   - 图片
@@ -16,7 +16,6 @@ tags:
   - 打码
   - 马赛克
   - 模糊
-  - 黑条
   - NSFW
   - 检测
   - 本地
@@ -24,7 +23,6 @@ tags:
   - 模型
   - 权重
   - LLM
-  - 插件
   - 主动推送
   - 定时任务
   - 跨会话
