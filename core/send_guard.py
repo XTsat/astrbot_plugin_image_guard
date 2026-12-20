@@ -170,6 +170,28 @@ class GuardStats:
     blocked: int = 0
 
 
+@dataclass(slots=True)
+class ChannelStats:
+    """按发送渠道分的计数：面板「发送渠道」页据此确认这个入口实际有没有在用。"""
+
+    calls: int = 0
+    passed: int = 0
+    censored: int = 0
+    failed: int = 0
+    dropped: int = 0
+    last_at: float = 0.0
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "calls": self.calls,
+            "passed": self.passed,
+            "censored": self.censored,
+            "failed": self.failed,
+            "dropped": self.dropped,
+            "last_at": self.last_at,
+        }
+
+
 def _umo_of(event: Any) -> str:
     """取会话来源，只给日志用（事件对象可能不完整，取不到就当空）。"""
     try:
@@ -225,6 +247,8 @@ class ImageSendGuard:
         self._review_failed_logged = False
         self._last_cleanup = 0.0
         self.stats = GuardStats()
+        # 渠道 key → 该入口的审核计数；只记录带 channel 标记的调用（包装层传进来）
+        self.channels: dict[str, ChannelStats] = {}
 
     @property
     def enabled(self) -> bool:
@@ -292,14 +316,29 @@ class ImageSendGuard:
         if len(self._trusted) > SEND_GUARD_TRUSTED_LIMIT:
             self._trusted.clear()
 
-    async def guard_message(self, message: Any, *, event: Any = None) -> Any | None:
-        """审核一条将要发出的消息；图全被拦下、没有可发内容时返回 ``None``。"""
+    async def guard_message(
+        self, message: Any, *, event: Any = None, channel: str = ""
+    ) -> Any | None:
+        """审核一条将要发出的消息；图全被拦下、没有可发内容时返回 ``None``。
+
+        Args:
+            message: 待发送的消息链（``.chain`` 里可能有 Image 组件）。
+            event: 触发这次发送的事件，只用来取平台名与会话来源写日志。
+            channel: 发送渠道 key（见 ``CHANNEL_*`` 常量）；非空时按渠道记一份计数，
+                面板据此显示每个入口实际有没有在用。
+        """
         if not self._enabled:
             return message
         chain = getattr(message, "chain", None)
         if not isinstance(chain, list) or not chain:
             return message
         self._maybe_cleanup()
+        before = (
+            self.stats.passed,
+            self.stats.censored,
+            self.stats.failed,
+            self.stats.dropped,
+        )
         try:
             new_chain = await self._walk(
                 chain, platform=_platform_of(event), umo=_umo_of(event)
@@ -307,11 +346,32 @@ class ImageSendGuard:
         except Exception as exc:
             # 审核内部出错不能把别人的正常消息吞掉：这次按原样发出，但必须留痕
             logger.warning(f"[{PLUGIN_NAME}] 出图审核异常，这条消息按原样发送: {exc}")
+            self._note_channel(channel, before)
             return message
+        self._note_channel(channel, before)
         if not new_chain:
             return None
         message.chain = new_chain
         return message
+
+    def _note_channel(self, channel: str, before: tuple[int, int, int, int]) -> None:
+        """把这次调用带来的计数增量记到对应渠道上（增量取自全局计数器）。"""
+        if not channel:
+            return
+        entry = self.channels.get(channel)
+        if entry is None:
+            entry = ChannelStats()
+            self.channels[channel] = entry
+        entry.calls += 1
+        entry.passed += self.stats.passed - before[0]
+        entry.censored += self.stats.censored - before[1]
+        entry.failed += self.stats.failed - before[2]
+        entry.dropped += self.stats.dropped - before[3]
+        entry.last_at = time.time()
+
+    def channel_snapshot(self) -> dict[str, dict[str, Any]]:
+        """各发送渠道的计数快照（给面板「发送渠道」页）。"""
+        return {key: value.snapshot() for key, value in self.channels.items()}
 
     async def _walk(
         self, components: list[Any], *, platform: str, umo: str = "", depth: int = 0

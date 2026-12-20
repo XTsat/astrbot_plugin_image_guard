@@ -6,9 +6,10 @@
 import testTab from "./tabs/test.js";
 import modelsTab from "./tabs/models.js";
 import statusTab from "./tabs/status.js";
+import channelsTab from "./tabs/channels.js";
 import settingsTab from "./tabs/settings.js";
 
-const TABS = [testTab, modelsTab, statusTab, settingsTab];
+const TABS = [testTab, modelsTab, statusTab, channelsTab, settingsTab];
 
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 
@@ -80,6 +81,7 @@ const ctx = {
     modelsInstall: "panel/models/install",
     modelsDelete: "panel/models/delete",
     status: "panel/status",
+    channels: "panel/channels",
     settings: "panel/settings",
   },
   api: {

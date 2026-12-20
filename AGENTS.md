@@ -17,19 +17,20 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 
 核心能力：
 
-- **全覆盖拦截**：包装 `AstrMessageEvent.send`（基类 + 全部适配器 override）与 `Context.send_message`（LLM 主动发图、定时任务、跨会话推送），覆盖插件回复、LLM 回复、工具发图与主动推送
+- **全覆盖拦截**：包装 `AstrMessageEvent.send`（基类 + 全部适配器 override）、`Context.send_message`（LLM 主动发图、定时任务、跨会话推送）与 `Platform.send_by_session`（Dashboard 开放 API、插件按会话直推），覆盖插件回复、LLM 回复、工具发图与主动推送
 - **只糊检出部位**：解码 → 本地检测 → 局部打码（马赛克 / 高斯模糊 / 黑条 + 外扩 + 整张阈值）→ 换组件；干净图原图照发
 - **失败有确定性兜底**：检测跑不成 / 超时 / 取不到图时按 `fail_mode` 处理（整张糊 / 不发 / 原图放行），绝不把没有审核结论的图放出去
 - **可选模型审查**：能看图的模型按 10 个固定违规事项判定，`block` 不发、`blur` 整张糊、`pass` 继续走本地检测；每个事项的动作都可配
-- **插件面板**：`views/panel`（测试 / 权重 / 状态 / 设置四页）+ 15 条面板 Web API；关闭审核时也能用来试检测与打码
+- **插件面板**：`views/panel`（测试 / 权重 / 状态 / 发送渠道 / 设置五页）+ 16 条面板 Web API；关闭审核时也能用来试检测与打码
 - **卸载即还原**：`terminate()` 还原所有发送入口包装与类创建钩子
 
 本项目专有模块：
 
 | 文件 | 职责 |
 |------|------|
-| `core/send_hooks.py` | 包装/还原发送入口（`send` + `Context.send_message` + 类创建补包） |
+| `core/send_hooks.py` | 包装/还原发送入口（`send` + `Context.send_message` + `Platform.send_by_session` + 类创建补包） |
 | `core/send_guard.py` | `ImageSendGuard`：链遍历 → 取图 → 模型审查 → 本地检测 → 打码 → 换组件 |
+| `core/channels.py` | 发送渠道清单：面板「发送渠道」页的运行时状态汇总（已接管 / 未接管 / 不支持） |
 | `core/llm_review.py` | 多模态审查：提示词、结论解析、策略判定、结果缓存 |
 | `core/panel.py` | `PanelService`：面板暂存表、评分 / 打码 / 审查、权重与配置接口 |
 | `core/nsfw/` | 检测与打码能力层（权重、ONNX 推理、局部/整张打码、运行时依赖安装） |
@@ -48,7 +49,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 | 层 | 目录 | 本项目实际内容 |
 |----|------|----------------|
 | 命令 / 接线层 | `main.py` | Star 子类、发送入口装卸、运行时准备、`/图审状态`、面板路由与 handler |
-| 业务层 | `core/` | `send_hooks.py`（发送入口）、`send_guard.py`（审核链路）、`llm_review.py`（模型审查）、`panel.py`（面板服务）、`nsfw/`（检测与打码） |
+| 业务层 | `core/` | `send_hooks.py`（发送入口）、`send_guard.py`（审核链路）、`channels.py`（发送渠道清单）、`llm_review.py`（模型审查）、`panel.py`（面板服务）、`nsfw/`（检测与打码） |
 | 定义层 | `domain/` | `constants.py`、`config.py`、`errors.py` |
 
 依赖方向：`main.py → core → domain`；`core/nsfw` **不 import 其它插件**，也不 import 本插件的 `core/`，只依赖 `domain/constants.py` 与第三方库。
@@ -69,8 +70,9 @@ astrbot_plugin_image_guard/
 │   ├── config.py                #   配置 → 强类型 Settings（脏值兜底）
 │   └── errors.py                #   PanelError
 ├── core/                        # 业务层
-│   ├── send_hooks.py            #   发送入口包装/还原（send + Context.send_message + 类创建补包）
+│   ├── send_hooks.py            #   发送入口包装/还原（send + Context.send_message + send_by_session + 类创建补包）
 │   ├── send_guard.py            #   出图审核主链路：取图 → 审查 → 检测 → 打码
+│   ├── channels.py              #   发送渠道清单（面板「发送渠道」页的运行时状态）
 │   ├── llm_review.py            #   多模态审查：提示词、解析、策略、缓存
 │   ├── panel.py                 #   面板服务（暂存表 / 评分 / 打码 / 审查 / 权重 / 配置）
 │   └── nsfw/                    #   检测与打码能力层（自包含，不 import 其它插件）
@@ -83,7 +85,7 @@ astrbot_plugin_image_guard/
 
 **本项目特有约定（改动前先看这几条）**：
 
-1. **发送层是唯一接管点**：不要用 `on_decorating_result` 当主路径——它只覆盖事件管线产出的回复（`event.send`、`Context.send_message` 都绕过它），而且它的异常会被吞掉后照发。新增适配器靠 `__init_subclass__` 补包 + `on_astrbot_loaded` / `on_platform_loaded` 复检，不做「谁先加载」的假设。
+1. **发送层是唯一接管点**：不要用 `on_decorating_result` 当主路径——它只覆盖事件管线产出的回复（`event.send`、`Context.send_message`、`Platform.send_by_session` 都绕过它），而且它的异常会被吞掉后照发。新增适配器靠 `__init_subclass__` 补包 + `on_astrbot_loaded` / `on_platform_loaded` 复检，不做「谁先加载」的假设；三个入口的包装嵌套时用上下文标记只审一次。
 2. **只读不改原图**：打码一律在数据目录 `temp/` 的副本上做，产物留 TTL（协议端取图是异步的）；**绝不原地修改**别的插件给的图片文件。
 3. **失败必须确定性**：任何审核分支都要能回答「这张图发不发、糊不糊」；不允许出现「静默放行」路径。新增分支时同时定义 `fail_mode` 与 `llm.fail_action` 下的行为。
 4. **审查在本地检测之前**：模型审查看的是**打码前原图**（打码会掩盖违规内容）；命中按整张处理（`block` / `blur`），未命中才继续本地局部打码。

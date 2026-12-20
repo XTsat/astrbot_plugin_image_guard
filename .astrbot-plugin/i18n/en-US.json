@@ -6,13 +6,13 @@
   "views": {
     "panel": {
       "title": "Image Guard Panel",
-      "description": "Drop an image in to try detection and censoring, manage detection weights, check runtime status and settings"
+      "description": "Drop an image in to try detection and censoring, manage detection weights, check runtime status, send channels and settings"
     }
   },
   "pages": {
     "panel": {
       "title": "Image Guard Panel",
-      "description": "Drop an image in to try detection and censoring, manage detection weights, check runtime status and settings"
+      "description": "Drop an image in to try detection and censoring, manage detection weights, check runtime status, send channels and settings"
     }
   },
   "config": {

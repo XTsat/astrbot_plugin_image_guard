@@ -8,7 +8,7 @@
 
 ## Features
 
-- **Every image is checked before it is sent**: each image the bot is about to send passes a local NSFW check first, and goes out only once there is a verdict. That covers images in plugin replies, images in LLM replies, images the LLM sends on its own through the `send_message_to_user` tool, and images pushed with `context.send_message` (including scheduled tasks and cross-session pushes)
+- **Every image is checked before it is sent**: each image the bot is about to send passes a local NSFW check first, and goes out only once there is a verdict. That covers images in plugin replies, images in LLM replies, images the LLM sends on its own through the `send_message_to_user` tool, images pushed with `context.send_message` (including scheduled tasks and cross-session pushes), and images sent through the open API (`/api/v1/im/messages`) or pushed directly by session
 - **Only the spots that matter are covered**: detected nudity is covered in place and the rest of the picture stays intact; with nothing detected the original goes out untouched, so quality is never wasted
 - **Three censor styles**: mosaic, gaussian blur and black bars, all sharing the same block size, padding and full-image threshold controls
 - **Large detections cover the whole image**: when the detected areas add up past a configurable share of the picture, the whole image is covered instead, so nothing slips through the gaps
@@ -17,7 +17,7 @@
 - **An optional note when images are dropped**: with the notice option (`notice`) on, the affected message gains one line: "有 N 张图片未通过审核，已拦下"
 - **Local detection stays on your machine**: NSFW detection runs entirely locally; images only leave your machine once you turn on model review
 - **Check it any time**: `/图审状态` shows whether it is active, how many send entry points it has taken over, the failure policy, the model preset and whether the weights are in place
-- **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights are grouped by family, and runtime status and every setting live there too
+- **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights are grouped by family, and runtime status, send channels and every setting live there too
 - **Optional model review**: when enabled, every image is also judged by a vision-capable model, and handled per specific category (do not send it / cover the whole image / pass it) — a separate path from spot-censoring nudity
 
 ### First time you turn it on
@@ -32,13 +32,14 @@ It works right after installation and starts **off**, so switch on Image guard (
 
 ## Panel
 
-Open “Image Guard Panel” from the plugin detail page in the WebUI. Four tabs:
+Open “Image Guard Panel” from the plugin detail page in the WebUI. Five tabs:
 
 | Tab | What it does |
 |-----|--------------|
 | Test | Drop / click / paste an image to see the explicit score, the detected boxes and the censor result; change style, block size, padding and the full-image threshold to re-censor on the spot; download the censored file; try a single model-review run |
 | Weights | Presets are grouped into three families (realistic / anime detection / anime segmentation), with realistic first because it copes with both photos and anime art, each stating what it suits and where it falls short; licence, size and install state of every preset; download with progress, delete, or upload your own `.onnx` and install it as a preset |
 | Status | Guard switch, failure policy, how many send entry points are intercepted, pass / censored / blocked counters, runtime readiness, free disk space and temporary storage usage; a table lists how each of the ten violation categories is handled; **every setting shown here is editable in place** (switch, failure policy, model parameters, model review, the ten category actions, censoring parameters, send limits) and takes effect immediately, so you no longer have to detour to the Settings tab; refreshes every 5 seconds, and you can stop it |
+| Channels | Lists every outgoing image entry point (event replies, proactive sends, per-session pushes) and whether it is really intercepted right now, plus whether each loaded platform supports per-session push; each channel also shows this process's counts (passed / censored / failed / dropped). Channels that are not intercepted, such as streaming replies, direct protocol calls and image links in plain text, are marked unsupported with the reason |
 | Settings | The full configuration form, with the groups (basic / censoring / model & detection / model review) in a left-hand sidebar, including the advanced items the status tab omits (provider override, extra rules, cache TTL, …); saving takes effect immediately, no plugin reload needed |
 
 The panel works even when the guard is off, so you can try detection and censoring before enabling it.
@@ -137,6 +138,7 @@ When several categories match, the strictest action wins: do not send > cover wh
 ## Limitations
 
 - **Two kinds of images are out of scope**: (1) images a plugin sends by calling the protocol-side API directly, bypassing AstrBot; (2) image links pasted as plain text — those are text, not image components
+- **Streaming replies are out of scope**: each streamed chunk is sent directly by the platform adapter, bypassing the send entry points; whether it is checked depends on that adapter's streaming implementation (the panel's Channels tab lists the actual behaviour). Turn off streaming replies (`provider_settings.streaming_response`) if you do not want that gap
 - **Images only**: video, voice and files are not covered
 - **The whole bot gets a little slower**: every outgoing image goes through the model, roughly 0.5–1 second each on CPU (about 0.5 second for a typical screenshot in our tests), so messages with many images are processed in a queue
 - **A failed check follows the fallback policy**: the whole image is covered and sent by default, never silently passed; switch the failure policy (`fail_mode`) to drop the image or send the original instead

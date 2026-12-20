@@ -427,3 +427,57 @@ LLM_CACHE_SIZE: Final = 128
 LLM_EXTRA_RULES_MAX_LINES: Final = 20
 LLM_EXTRA_RULES_MAX_CHARS: Final = 2048
 DEFAULT_LLM_NOTICE: Final = False
+
+# ---- 发送渠道（面板「发送渠道」页）----
+
+# 审核链路实际挂接的三个入口：事件发送、主动发送、按会话直推。
+# 渠道统计按这三个 key 记账，改名要和 send_hooks / send_guard / channels 一起改。
+CHANNEL_EVENT_SEND: Final = "event_send"
+CHANNEL_CONTEXT_SEND_MESSAGE: Final = "context_send_message"
+CHANNEL_PLATFORM_SEND_BY_SESSION: Final = "platform_send_by_session"
+
+# 渠道状态的显示文案（面板「发送渠道」页用）
+CHANNEL_STATE_LABELS: Final = {
+    "on": "已接管",
+    "partial": "部分接管",
+    "off": "未接管",
+    "unsupported": "不支持",
+}
+
+# 平台适配器「按会话主动推送」（Platform.send_by_session）的实际支持情况。
+# 只收录已知不支持或有条件的平台类；没列出的适配器有自己的实现，按「支持」显示。
+SEND_BY_SESSION_NOTES: Final = {
+    "WeixinOfficialAccountPlatformAdapter": (
+        "unsupported",
+        "微信公众号不支持主动消息，调用会直接报错",
+    ),
+    "WecomPlatformAdapter": (
+        "partial",
+        "企业微信客服模式不支持主动发送，普通应用模式可用",
+    ),
+}
+
+# 流式发送（AstrMessageEvent.send_streaming）不经过 send，本插件没有包装它。
+# 按 AstrBot 4.30 各适配器的实际实现标注流式里的媒体会怎么走：
+#   via_send = 流式分片最终仍调 self.send（会被审核）；partial = 部分模式直发平台；
+#   direct = 直发平台接口（不会审核）；no_media = 流式直接拒绝媒体（不会漏）
+STREAMING_BEHAVIOR: Final = {
+    "AgentWakeupEvent": ("via_send", "流式分片走 self.send"),
+    "AiocqhttpMessageEvent": ("via_send", "非文本组件最终走 self.send"),
+    "DingtalkMessageEvent": ("via_send", "缓冲后统一走 self.send"),
+    "DiscordPlatformEvent": ("via_send", "缓冲后统一走 self.send"),
+    "LineMessageEvent": ("via_send", "非文本组件走 self.send"),
+    "MattermostMessageEvent": ("via_send", "非文本组件走 self.send"),
+    "MisskeyPlatformEvent": ("via_send", "非文本组件走 self.send"),
+    "SlackMessageEvent": ("via_send", "非文本组件走 self.send"),
+    "WecomPlatformEvent": ("via_send", "缓冲后统一走 self.send"),
+    "WeixinOCMessageEvent": ("via_send", "非文本组件走 self.send"),
+    "WeixinOfficialAccountPlatformEvent": ("via_send", "缓冲后统一走 self.send"),
+    "QQOfficialMessageEvent": ("partial", "非 C2C 回退走 self.send；C2C 流式直发平台"),
+    "WecomAIBotMessageEvent": ("partial", "部分发送模式直发平台"),
+    "LarkMessageEvent": ("direct", "流式里的图片走平台接口直发"),
+    "TelegramPlatformEvent": ("direct", "流式里的图片直接调平台接口发送"),
+    "WebChatMessageEvent": ("direct", "流式图片直接写入附件"),
+    "SatoriPlatformEvent": ("direct", "流式图片转成 HTML 文本发送，同样不过审"),
+    "V2MessageEvent": ("no_media", "流式直接拒绝媒体，不会漏"),
+}

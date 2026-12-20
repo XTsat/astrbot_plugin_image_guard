@@ -108,6 +108,8 @@ class ImageGuardPlugin(Star):
             },
             config_getter=lambda: self.config,
             providers_getter=self._review_provider_options,
+            platforms_getter=self._platform_instances,
+            runtime_config_getter=self._runtime_config,
         )
         self.panel.set_reviewer(self.reviewer)
 
@@ -131,6 +133,22 @@ class ImageGuardPlugin(Star):
         except Exception as exc:
             logger.warning(f"[{PLUGIN_NAME}] 取提供商清单失败: {exc}")
             return []
+
+    def _platform_instances(self) -> list[Any]:
+        """面板「发送渠道」页用的平台实例清单（读不到就当没有，页面照实显示）。"""
+        try:
+            return list(self.context.platform_manager.platform_insts or [])
+        except Exception as exc:
+            logger.warning(f"[{PLUGIN_NAME}] 取平台实例清单失败: {exc}")
+            return []
+
+    def _runtime_config(self) -> Any:
+        """AstrBot 运行时配置（面板只读流式回复开关，读不到就不显示这一条）。"""
+        try:
+            return self.context.get_config()
+        except Exception as exc:
+            logger.warning(f"[{PLUGIN_NAME}] 取 AstrBot 运行时配置失败: {exc}")
+            return {}
 
     def _build_detector(self):
         return create_detector(
@@ -438,6 +456,12 @@ class ImageGuardPlugin(Star):
                 "插件面板：运行时、审核、模型与暂存状态",
             ),
             (
+                f"/{PLUGIN_NAME}/panel/channels",
+                self.api_panel_channels,
+                ["GET"],
+                "插件面板：出图发送渠道与实际接管状态",
+            ),
+            (
                 f"/{PLUGIN_NAME}/panel/settings",
                 self.api_panel_settings,
                 ["GET", "POST"],
@@ -627,6 +651,10 @@ class ImageGuardPlugin(Star):
     async def api_panel_status(self) -> Any:
         """「状态」页的全景快照。"""
         return await self._panel_guard(self.panel.status)
+
+    async def api_panel_channels(self) -> Any:
+        """「发送渠道」页：每个出图入口当前是否真的接管成功、平台是否支持。"""
+        return await self._panel_guard(self.panel.channels)
 
     async def api_panel_settings(self) -> Any:
         """「设置」页：GET 读表单，POST 落盘并热应用。

@@ -65,6 +65,7 @@ from ..domain.constants import (
     SEND_GUARD_FAIL_MODES,
 )
 from ..domain.errors import PanelError
+from .channels import collect_channels
 from .llm_review import LLMReviewer, decision_for, provider_meta
 from .nsfw import ModelWeights, censor_cover, onnxruntime_installed
 
@@ -155,6 +156,8 @@ class PanelService:
         config_getter: Callable[[], Mapping[str, Any]] | None = None,
         reviewer: LLMReviewer | None = None,
         providers_getter: Callable[[], Any] | None = None,
+        platforms_getter: Callable[[], Any] | None = None,
+        runtime_config_getter: Callable[[], Any] | None = None,
     ) -> None:
         self._temp_dir = Path(temp_root) / "panel"
         self._models_dir = Path(models_dir)
@@ -170,6 +173,9 @@ class PanelService:
         # （面板不 import context 类型，也不知道 provider 长什么样）
         self._reviewer = reviewer
         self._providers_getter = providers_getter
+        # 「发送渠道」页要看当前加载的平台实例与 AstrBot 的流式开关；同样只注入 callable
+        self._platforms_getter = platforms_getter
+        self._runtime_config_getter = runtime_config_getter
         # 暂存表：OrderedDict 的头部就是「最久没用过」的那张，满了先淘汰它
         self._images: OrderedDict[str, PanelImage] = OrderedDict()
         self._images_lock = threading.Lock()
@@ -1006,6 +1012,48 @@ class PanelService:
                 "notice": settings.notice,
             },
         }
+
+    def channels(self) -> dict[str, Any]:
+        """「发送渠道」页：每个出图入口当前是否真的接管成功、对应平台是否支持。"""
+        settings = self._settings_snapshot()
+        guard = self._guard
+        hooks = self._hooks
+        enabled = (
+            bool(getattr(guard, "enabled", settings.enable)) if guard else bool(settings.enable)
+        )
+        stats: Mapping[str, Mapping[str, Any]] = {}
+        snapshot = getattr(guard, "channel_snapshot", None)
+        if callable(snapshot):
+            try:
+                stats = snapshot() or {}
+            except Exception as exc:  # 面板读状态不能把自己读崩
+                logger.warning(f"[{PLUGIN_NAME}] 面板读渠道计数失败: {exc}")
+        platform_insts: list[Any] = []
+        if self._platforms_getter is not None:
+            try:
+                platform_insts = list(self._platforms_getter() or [])
+            except Exception as exc:
+                logger.warning(f"[{PLUGIN_NAME}] 面板读平台实例失败: {exc}")
+        streaming_enabled: bool | None = None
+        if self._runtime_config_getter is not None:
+            try:
+                runtime_config = self._runtime_config_getter() or {}
+                provider_settings = (
+                    runtime_config.get("provider_settings")
+                    if hasattr(runtime_config, "get")
+                    else None
+                )
+                if isinstance(provider_settings, Mapping):
+                    streaming_enabled = bool(provider_settings.get("streaming_response", False))
+            except Exception as exc:
+                logger.warning(f"[{PLUGIN_NAME}] 面板读流式回复开关失败: {exc}")
+        return collect_channels(
+            hooks=hooks,
+            enabled=enabled,
+            channel_stats=stats,
+            platform_insts=platform_insts,
+            streaming_enabled=streaming_enabled,
+        )
 
     def _guard_info(self, settings: Settings) -> dict[str, Any]:
         """审核侧的只读快照：开关、失败策略、接管入口数、统计、被接管的类名清单。"""
