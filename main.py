@@ -28,8 +28,10 @@ except ImportError:  # pragma: no cover - 只在老版本 AstrBot 上走到
 from .core.llm_review import LLMReviewer
 from .core.nsfw import ModelWeights, create_detector, ensure_onnxruntime, onnxruntime_installed
 from .core.panel import PanelService
+from .core.service import ImageGuardServiceImpl
 from .core.send_guard import ImageSendGuard
 from .core.send_hooks import OutgoingSendHooks
+from .service_protocol import ImageGuardService
 from .domain.config import Settings
 from .domain.constants import (
     LLM_FAIL_ACTION_LABELS,
@@ -112,6 +114,13 @@ class ImageGuardPlugin(Star):
             runtime_config_getter=self._runtime_config,
         )
         self.panel.set_reviewer(self.reviewer)
+        # 插件间服务（AstrBot 4.30.4+）：检测 / 打码 / 模型审查对外暴露，见 service_protocol.py
+        self.image_service = ImageGuardServiceImpl(
+            settings_getter=lambda: self.settings,
+            detector_getter=lambda: self.detector,
+            reviewer=self.reviewer,
+            temp_root=self.temp_root,
+        )
 
     async def _resolve_review_provider(self, provider_id: str | None = None) -> Any | None:
         """模型审查用哪个 provider：配置指定了就用它，留空就用当前会话的对话模型。
@@ -157,10 +166,32 @@ class ImageGuardPlugin(Star):
             imgsz=self.settings.model_imgsz,
         )
 
+    def _provide_service(self) -> None:
+        """把图片审核 / 打码能力注册为插件服务（AstrBot 4.30.4+ 才有的接口）。
+
+        与出图审核开关无关：这是其它插件显式调用的能力，不是自动拦截。注册失败只记日志，
+        不能让插件加载失败（老版本 AstrBot 没有 ``context.service``）。
+        """
+        registry = getattr(self.context, "service", None)
+        if registry is None:
+            logger.warning(
+                f"[{PLUGIN_NAME}] 当前 AstrBot 没有插件服务接口（需要 4.30.4+），不对外提供审核服务"
+            )
+            return
+        try:
+            registry.provide((ImageGuardService, self.image_service))
+        except Exception as exc:  # 重复注册 / 契约不合法等：只告警，不影响其它功能
+            logger.warning(f"[{PLUGIN_NAME}] 注册插件服务 image-guard 失败: {exc}")
+            return
+        logger.info(
+            f"[{PLUGIN_NAME}] 已注册插件服务 image-guard（image-guard 四个方法：detect / censor / review / moderate）"
+        )
+
     async def initialize(self) -> None:
         """插件加载：先注册插件面板接口（与审核开关无关），再接管发送链路并准备运行时。"""
         # 面板是测试工具：审核关着也要能用，所以注册不能挂在 enable 判断后面
         self._register_panel_apis()
+        self._provide_service()
 
         if not self.settings.enable:
             logger.info(

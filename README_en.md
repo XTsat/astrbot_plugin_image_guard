@@ -19,6 +19,7 @@
 - **Check it any time**: `/图审状态` shows whether it is active, how many send entry points it has taken over, the failure policy, the model preset and whether the weights are in place
 - **Built-in panel**: open “Image Guard Panel” from the plugin detail page to drop an image in and see the detected boxes, re-censor with different settings and download the result; weights are grouped by family, and runtime status, send channels and every setting live there too
 - **Optional model review**: when enabled, every image is also judged by a vision-capable model, and handled per specific category (do not send it / cover the whole image / pass it) — a separate path from spot-censoring nudity
+- **A service for other plugins**: other plugins can call this plugin through the AstrBot plugin service interface (AstrBot 4.30.4+, service ID `image-guard`) for image detection, box-based censoring, model review, or check-and-censor in one call — no need to install weights or wire up a model again
 
 ### First time you turn it on
 

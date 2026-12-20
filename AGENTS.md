@@ -23,6 +23,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 - **失败有确定性兜底**：检测跑不成 / 超时 / 取不到图时按 `fail_mode` 处理（整张糊 / 不发 / 原图放行），绝不把没有审核结论的图放出去
 - **可选模型审查**：能看图的模型按 10 个固定违规事项判定，`block` 不发、`blur` 整张糊、`pass` 继续走本地检测；每个事项的动作都可配
 - **插件面板**：`views/panel`（测试 / 权重 / 状态 / 发送渠道 / 设置五页）+ 16 条面板 Web API；关闭审核时也能用来试检测与打码
+- **对外服务**：通过 AstrBot 插件服务接口（`service_protocol.py`，需 AstrBot 4.30.4+）向其它插件提供 `image-guard` 服务：`detect` / `censor` / `review` / `moderate` 四个方法，底层检测、打码、模型审查本就各自独立
 - **卸载即还原**：`terminate()` 还原所有发送入口包装与类创建钩子
 
 本项目专有模块：
@@ -34,6 +35,9 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 | `core/channels.py` | 发送渠道清单：面板「发送渠道」页的运行时状态汇总（已接管 / 未接管 / 不支持） |
 | `core/llm_review.py` | 多模态审查：提示词、结论解析、策略判定、结果缓存 |
 | `core/panel.py` | `PanelService`：面板暂存表、评分 / 打码 / 审查、权重与配置接口 |
+| `core/service.py` | 插件间服务 `image-guard` 的实现：`detect` / `censor` / `review` / `moderate` |
+| `service_protocol.py` | 对外服务契约（`@service_contract("image-guard")`，公开 API，主版本内只增不改） |
+| `contract/image-guard/__init__.pyi` | 服务类型存根（与 `service_protocol.py` 同步维护） |
 | `core/nsfw/` | 检测与打码能力层（权重、ONNX 推理、局部/整张打码、运行时依赖安装） |
 | `domain/constants.py` | 默认值与限制：失败策略、打码参数、权重预设、10 个违规事项 |
 | `domain/config.py` | 配置 → 强类型 `Settings`（脏值兜底） |
@@ -50,7 +54,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 | 层 | 目录 | 本项目实际内容 |
 |----|------|----------------|
 | 命令 / 接线层 | `main.py` | Star 子类、发送入口装卸、运行时准备、`/图审状态`、面板路由与 handler |
-| 业务层 | `core/` | `send_hooks.py`（发送入口）、`send_guard.py`（审核链路）、`channels.py`（发送渠道清单）、`llm_review.py`（模型审查）、`panel.py`（面板服务）、`nsfw/`（检测与打码） |
+| 业务层 | `core/` | `send_hooks.py`（发送入口）、`send_guard.py`（审核链路）、`channels.py`（发送渠道清单）、`llm_review.py`（模型审查）、`panel.py`（面板服务）、`service.py`（插件间服务）、`nsfw/`（检测与打码） |
 | 定义层 | `domain/` | `constants.py`、`config.py`、`errors.py` |
 
 依赖方向：`main.py → core → domain`；`core/nsfw` **不 import 其它插件**，也不 import 本插件的 `core/`，只依赖 `domain/constants.py` 与第三方库。
@@ -65,6 +69,8 @@ astrbot_plugin_image_guard/
 ├── _conf_schema.json            # 配置 Schema（扁平 8 个顶层 key）
 ├── CHANGELOG.md / README.md / README_en.md / logo.png
 ├── requirements.txt             # 运行时依赖（Pillow / httpx / numpy；onnxruntime 见 §3 按需安装）
+├── service_protocol.py          # 对外服务契约（image-guard，AstrBot 4.30.4+）
+├── contract/image-guard/        # 服务类型存根（__init__.pyi，与 service_protocol.py 同步）
 ├── .astrbot-plugin/i18n/        # zh-CN.json / en-US.json：metadata、config.<路径>.labels、views.panel
 ├── domain/                      # 定义层：无内部依赖
 │   ├── constants.py             #   默认值、失败策略、打码参数、权重预设、违规事项表
@@ -76,6 +82,7 @@ astrbot_plugin_image_guard/
 │   ├── channels.py              #   发送渠道清单（面板「发送渠道」页的运行时状态）
 │   ├── llm_review.py            #   多模态审查：提示词、解析、策略、缓存
 │   ├── panel.py                 #   面板服务（暂存表 / 评分 / 打码 / 审查 / 权重 / 配置）
+│   ├── service.py               #   插件间服务 image-guard 的实现（detect / censor / review / moderate）
 │   └── nsfw/                    #   检测与打码能力层（自包含，不 import 其它插件）
 │       ├── detector.py / onnx_detector.py / weights.py
 │       └── censor.py / coverage.py / deps.py
@@ -94,6 +101,7 @@ astrbot_plugin_image_guard/
 6. **配置 i18n**：配置文案走 `.astrbot-plugin/i18n/<locale>.json` 的 `config.<点分路径>.{description,hint,labels}`；`_conf_schema.json` 里的中文作为回退。新增枚举项时两边同步，并保证 `labels` 数量与 `options` 一致。
 7. **数据目录**：`StarTools.get_data_dir(PLUGIN_NAME)` 下的 `models/`（权重）与 `temp/`（审核产物、面板暂存）；临时产物不能发完就删。
 8. **配置分组沿用现有三组**：`censor` / `model` / `llm` 保留各组名字，[`agent-docs/config.md`](agent-docs/config.md) 的组名词表（基础/触发/输出/数据/高级/调试）在本项目不适用——`llm.policy` 已在第 2 层，再套一层词表组就是第 3 层（超深度上限），而改 key 路径会让老用户配置失效。新增配置项放进现有最贴合的那一组，不要新起第 4 个顶层组；组级文案（`config.<组名>.description` / `.hint`）两份 locale 都要写。
+9. **插件间服务契约**：对外服务走 `service_protocol.py` 的 `@service_contract("image-guard")` + `self.context.service.provide(...)`（限 `initialize()` 内）；服务 ID 用 kebab-case，参数与返回值只用可序列化基础类型；契约是公开 API，同一主版本内只增不改，不兼容变更必须升主版本并在 CHANGELOG 写迁移方式；改了 `service_protocol.py` 要同步 `contract/image-guard/__init__.pyi`；用了这套接口，`metadata.yaml` 的 `astrbot_version` 保持 `>=4.30.4` 下限
 
 ## 3. 技术栈与依赖
 
@@ -186,7 +194,7 @@ Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requir
 本项目没有测试框架，**实际使用的自检命令**（提交前必须全部 exit 0）：
 
 ```bash
-python3 -m py_compile main.py domain/*.py core/*.py core/nsfw/*.py
+python3 -m py_compile main.py service_protocol.py domain/*.py core/*.py core/nsfw/*.py
 python3 -c "import json; d=json.load(open('_conf_schema.json')); assert all('type' in v for v in d.values())"
 for f in views/panel/*.js views/panel/tabs/*.js; do node --check "$f"; done
 grep -rn 'import logging\|loguru\|# type: ignore' --include='*.py' .   # 必须无输出
