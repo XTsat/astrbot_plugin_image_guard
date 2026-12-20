@@ -51,7 +51,7 @@ export default {
             <p class="hint">这里显示的配置项可以直接改，改完立即生效，不用去「设置」页。每 5 秒自动刷新一次。</p>
           </div>
           <div class="row-actions">
-            <span id="sUpdated" class="badge"></span>
+            <span id="sUpdated" class="state"></span>
             <button id="sAuto" class="ghost" type="button">停止自动刷新</button>
             <button id="sRefresh" class="primary" type="button">立即刷新</button>
           </div>
@@ -466,8 +466,8 @@ export default {
         [
           "就绪",
           runtime.ready
-            ? `<span class="badge ok">onnxruntime ${escapeHtml(runtime.onnxruntime || "")}</span>`
-            : `<span class="badge bad">未就绪</span> ${escapeHtml(runtime.error || "没有给原因")}`,
+            ? `<span class="state ok">onnxruntime ${escapeHtml(runtime.onnxruntime || "")}</span>`
+            : `<span class="state bad">未就绪</span> ${escapeHtml(runtime.error || "没有给原因")}`,
         ],
         ["onnxruntime 版本", `<span class="mono">${escapeHtml(runtime.onnxruntime || "—")}</span>`],
         [
@@ -482,7 +482,7 @@ export default {
         ["已接管发送入口", `<span class="mono">${Number(guard.entries) || 0}</span> 个`],
         [
           "Context.send_message",
-          guard.context_hook ? '<span class="badge ok">已接管</span>' : '<span class="badge">未接管</span>',
+          guard.context_hook ? '<span class="state ok">已接管</span>' : '<span class="state">未接管</span>',
         ],
         ["计数", `通过 ${Number(stats.passed) || 0} · 打码 ${Number(stats.censored) || 0} · 失败 ${
           Number(stats.failed) || 0
@@ -509,8 +509,8 @@ export default {
         [
           "权重状态",
           model.installed === false
-            ? '<span class="badge warn">未安装</span>'
-            : '<span class="badge ok">已就位</span>',
+            ? '<span class="state warn">未安装</span>'
+            : '<span class="state ok">已就位</span>',
         ],
         ["权重路径", `<span class="mono">${escapeHtml(model.path || "—")}</span>`],
       ]);
@@ -552,7 +552,7 @@ export default {
       ]);
 
       el("sUpdated").textContent = `更新于 ${new Date().toLocaleTimeString()}`;
-      el("sUpdated").className = "badge ok";
+      el("sUpdated").className = "state ok";
     }
 
     async function refresh(manual) {
@@ -563,7 +563,7 @@ export default {
       } catch (err) {
         const message = err && err.message ? err.message : String(err);
         el("sUpdated").textContent = `读状态失败：${message}`;
-        el("sUpdated").className = "badge bad";
+        el("sUpdated").className = "state bad";
         if (!root.querySelector("#sStats").children.length) {
           root.querySelector("#sRuntime").innerHTML =
             `<div class="hint warn">读不到状态：${escapeHtml(message)}。后端可能还没启动完成，稍后点「刷新」再试。</div>`;
@@ -635,7 +635,7 @@ export default {
       .then(schedule)
       .catch((err) => {
         el("sUpdated").textContent = `初始化失败：${err && err.message ? err.message : err}`;
-        el("sUpdated").className = "badge bad";
+        el("sUpdated").className = "state bad";
       });
   },
 };

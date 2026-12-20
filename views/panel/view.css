@@ -192,27 +192,29 @@ textarea { padding: var(--sp-2) var(--sp-3); line-height: 1.55; resize: vertical
 .tabs button:hover { color: var(--text); background: transparent; }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 
-/* 页容器是高度链的中间一环：断了就必须为 0，下面的 flex:1 才吃得到边界 */
-#panes { flex: 1 1 auto; min-height: 0; display: flex; min-width: 0; }
-.pane {
+/* 所有 tab 共用这一个滚动容器：滚动条一出现 / 消失就会挤窄内容区，切 tab 横向跳一下；
+   scrollbar-gutter: stable 让有无滚动条都预留同宽（只对滚动容器生效，overflow: visible/clip 上无效） */
+#panes {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
-/* 打码测试页自己分栏、各栏自己滚，整页不许滚；其余几页是卡片流，交给页容器滚 */
-.pane[data-tab="test"] { overflow: hidden; }
-/* 文档型页在自身里滚。滚动条要占十几像素，居中的 1600 竖列就会被挤得比顶栏偏半个滚动条宽——
-   这是「顶栏在滚动容器外面」必然出现的问题。这里把滚动条隐藏（滚动本身照旧，滚轮/触控板/键盘都能滚），
-   让内容列与顶栏始终对齐；页内各卡片与分区已经足够指示"还有内容"。 */
-.pane:not([data-tab="test"]) {
+/* 旧 Safari 不支持 scrollbar-gutter：退回常显滚动条，同样不跳 */
+@supports not (scrollbar-gutter: stable) {
+  #panes { overflow-y: scroll; }
+}
+/* 各 tab 的高度链：打码测试页吃满容器高度（分栏内部自己滚），文档型页按内容高度撑开、由 #panes 滚 */
+.pane {
+  flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  scrollbar-width: none;
 }
-.pane:not([data-tab="test"])::-webkit-scrollbar { width: 0; height: 0; }
+.pane[data-tab="test"] { height: 100%; min-height: 0; overflow: hidden; }
 
 /* ============================ 4. 通用件 ============================ */
 
@@ -253,26 +255,12 @@ button.danger:hover { background: var(--bad-soft); border-color: var(--bad); }
 button.ghost { border-color: transparent; background: transparent; color: var(--muted); }
 button.ghost:hover { background: var(--panel-2); color: var(--text); border-color: transparent; }
 
-/* ---- 徽标 / 标签：同一个胶囊，带最小宽度，表格里不会参差 ---- */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-height: 20px;
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-.badge:empty { display: none; }
-.badge.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
-.badge.warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
-.badge.bad { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+/* ---- 状态文字：页面自己的状态用文字说清（视图规范：徽章只留给外部服务的连接 / 同步状态） ---- */
+.state { color: var(--muted); }
+.state.ok { color: var(--ok); }
+.state.warn { color: var(--warn); }
+.state.bad { color: var(--bad); }
+.state:empty { display: none; }
 
 /* ---- 卡片：文档型页的区块，也是工作台右栏的区块 ---- */
 [data-theme="dark"] .card { border-color: #333a48; }
@@ -343,7 +331,6 @@ table.dets td:last-child, table.dets th:last-child { text-align: right; font-var
 
 /* ---- 按钮行 ---- */
 .row-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
-.row-actions .badge { align-self: center; }
 
 /* ---- toast ---- */
 #toast {
@@ -478,19 +465,8 @@ table.dets td:last-child, table.dets th:last-child { text-align: right; font-var
 .thumb .meta { min-width: 0; flex: 1; }
 .thumb .name { font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thumb .sub { font-size: var(--fs-xs); color: var(--muted); }
-.chip {
-  font-size: var(--fs-xs);
-  padding: 1px var(--sp-2);
-  border-radius: 999px;
-  flex: none;
-  border: 1px solid var(--line);
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.chip.ok { color: var(--ok); border-color: var(--ok-line); }
-.chip.warn { color: var(--warn); border-color: var(--warn-line); }
-.chip.bad { color: var(--bad); border-color: var(--bad-line); }
+/* 缩略图右侧的分数 / 进度：纯文字，不加胶囊底与描边 */
+.thumb .state { font-size: var(--fs-xs); flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* 列表空态：只留一句话，比一片空白能说明「这里是列表」 */
 .list-empty { color: var(--muted); font-size: var(--fs-sm); text-align: center; padding: var(--sp-6) var(--sp-3); line-height: 1.7; }
 /* 单张删除：常驻显示，别做成 hover 才出现（触屏点不到） */
@@ -782,7 +758,8 @@ details.collapse > .collapse-body { display: grid; gap: 2px; padding-top: var(--
 .defs { display: grid; }
 .def {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
+  /* 标签列至少 120px，长标识符（如 Context.send_message）按需放宽，别被折断成两行 */
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
   gap: var(--sp-3);
   align-items: baseline;
   padding: var(--sp-2) 0;
@@ -790,7 +767,7 @@ details.collapse > .collapse-body { display: grid; gap: 2px; padding-top: var(--
   font-size: var(--fs-sm);
 }
 .def:last-child { border-bottom: 0; }
-.def > span:first-child { color: var(--muted); }
+.def > span:first-child { color: var(--muted); overflow-wrap: anywhere; }
 .def > div { min-width: 0; overflow-wrap: anywhere; }
 /* 状态页的就地编辑：值列里直接放控件，控件不许把行撑高或撑宽 */
 .def > div > select,
@@ -850,7 +827,7 @@ details.collapse > .collapse-body { display: grid; gap: 2px; padding-top: var(--
 @media (max-width: 1100px) {
   /* 右栏换到画布下面：一屏高度不够三栏分，改成整页滚 + 画布限高 */
   .studio { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto auto auto; }
-  .pane[data-tab="test"] { overflow-y: auto; }
+  .pane[data-tab="test"] { height: auto; overflow: visible; }
   .studio { flex: none; }
   .rail-left { grid-row: 2; max-height: 62vh; }
   .canvas { grid-row: 2; }

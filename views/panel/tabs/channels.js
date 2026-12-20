@@ -32,7 +32,7 @@ export default {
             </p>
           </div>
           <div class="row-actions">
-            <span id="chUpdated" class="badge"></span>
+            <span id="chUpdated" class="state"></span>
             <button id="chAuto" class="ghost" type="button">停止自动刷新</button>
             <button id="chRefresh" class="primary" type="button">立即刷新</button>
           </div>
@@ -45,8 +45,8 @@ export default {
     const stat = (label, value, tone) =>
       `<div class="stat"><span>${escapeHtml(label)}</span><b class="${tone || ""}">${escapeHtml(value)}</b></div>`;
 
-    const badge = (state, text) =>
-      `<span class="badge ${STATE_TONE[state] || ""}">${escapeHtml(text || state || "")}</span>`;
+    const stateText = (state, text) =>
+      `<span class="state ${STATE_TONE[state] || ""}">${escapeHtml(text || state || "")}</span>`;
 
     const when = (seconds) => {
       const value = Number(seconds) || 0;
@@ -74,7 +74,7 @@ export default {
               .map(
                 (item) => `<tr>
                   <td class="mono">${escapeHtml(item.name || "")}</td>
-                  <td>${badge(item.state, item.state_text)}</td>
+                  <td>${stateText(item.state, item.state_text)}</td>
                   <td class="muted">${escapeHtml(item.note || "")}</td>
                 </tr>`,
               )
@@ -95,7 +95,7 @@ export default {
               (item) => `<tr>
                 <td>${escapeHtml(item.id || "—")} <span class="muted mono">${escapeHtml(item.name || "")}</span></td>
                 <td class="mono">${escapeHtml(item.class || "")}</td>
-                <td>${item.wrapped ? badge("on", "已接管") : badge("off", "未接管")}</td>
+                <td>${item.wrapped ? stateText("on", "已接管") : stateText("off", "未接管")}</td>
                 <td class="muted">${escapeHtml(item.support_text || "")}</td>
               </tr>`,
             )
@@ -121,7 +121,7 @@ export default {
       return `<div class="card">
         <div class="card-head">
           <h2>${escapeHtml(channel.name || key)} <span class="mono muted">${escapeHtml(channel.entry || "")}</span></h2>
-          <span class="row-actions">${badge(channel.state, channel.state_text)}</span>
+          <span class="row-actions">${stateText(channel.state, channel.state_text)}</span>
         </div>
         <div class="defs">${rows.join("")}</div>
         ${itemsTable(channel.items)}
@@ -143,7 +143,7 @@ export default {
         ? channels.map(channelCard).join("")
         : '<div class="card"><h2>没有读到渠道清单</h2><div class="hint">后端这一版还没上报 panel/channels，稍后刷新再试。</div></div>';
       el("chUpdated").textContent = `更新于 ${new Date().toLocaleTimeString()}`;
-      el("chUpdated").className = "badge ok";
+      el("chUpdated").className = "state ok";
     }
 
     async function refresh(manual) {
@@ -154,7 +154,7 @@ export default {
       } catch (err) {
         const message = err && err.message ? err.message : String(err);
         el("chUpdated").textContent = `读渠道失败：${message}`;
-        el("chUpdated").className = "badge bad";
+        el("chUpdated").className = "state bad";
         if (manual) toast(`读渠道失败：${message}`, true);
       } finally {
         loading = false;
@@ -191,7 +191,7 @@ export default {
       .then(schedule)
       .catch((err) => {
         el("chUpdated").textContent = `初始化失败：${err && err.message ? err.message : err}`;
-        el("chUpdated").className = "badge bad";
+        el("chUpdated").className = "state bad";
       });
   },
 };

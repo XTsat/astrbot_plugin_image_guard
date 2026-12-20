@@ -27,7 +27,7 @@ export default {
             <p class="hint" id="cfgNote"></p>
           </div>
           <div class="row-actions">
-            <span id="cfgState" class="badge"></span>
+            <span id="cfgState" class="state"></span>
             <button id="cfgReload" class="ghost" type="button">放弃改动并重读</button>
             <button id="cfgSave" class="primary" type="button">保存</button>
           </div>
@@ -274,7 +274,7 @@ export default {
         if (String(value) !== String(state.baseline[path] ?? "")) dirty += 1;
       }
       el("cfgState").textContent = dirty ? `${dirty} 项未保存` : "没有未保存的改动";
-      el("cfgState").className = dirty ? "badge warn" : "badge";
+      el("cfgState").className = dirty ? "state warn" : "state";
     }
 
     function applySchema(data) {
@@ -305,7 +305,7 @@ export default {
       state.saving = true;
       el("cfgSave").disabled = true;
       el("cfgState").textContent = "保存中…";
-      el("cfgState").className = "badge";
+      el("cfgState").className = "state";
       try {
         const data = await api.post(EP.settings, { values: collect() });
         const rejected = Array.isArray(data.rejected) ? data.rejected : [];
@@ -316,12 +316,12 @@ export default {
         );
         applySchema(data);
         el("cfgState").textContent = "已保存";
-        el("cfgState").className = "badge ok";
+        el("cfgState").className = "state ok";
         el("cfgNote").textContent = "保存后立即生效；如果某项提示需要重载，再重载插件。";
       } catch (err) {
         const message = err && err.message ? err.message : String(err);
         el("cfgState").textContent = "保存失败";
-        el("cfgState").className = "badge bad";
+        el("cfgState").className = "state bad";
         // 后端 message 是给人看的中文原因，直接显示，别吞成「保存失败」
         el("cfgNote").textContent = `保存失败：${message}`;
         toast(`保存失败：${message}`, true);

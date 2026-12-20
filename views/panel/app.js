@@ -17,10 +17,10 @@ const el = (id) => document.getElementById(id);
 
 /** 页面没在对的入口打开、或后端不可用：直接说清楚，别让用户对着一堆空控件猜。 */
 function fatal(message) {
-  const badge = el("rtBadge");
-  if (badge) {
-    badge.textContent = message;
-    badge.className = "badge bad";
+  const stateNode = el("rtBadge");
+  if (stateNode) {
+    stateNode.textContent = message;
+    stateNode.className = "state bad";
   }
   toast(message, true);
 }
@@ -190,13 +190,13 @@ async function boot() {
   try {
     const info = await ctx.describe();
     const runtime = info.runtime || {};
-    const badge = el("rtBadge");
+    const stateNode = el("rtBadge");
     if (runtime.ready) {
-      badge.textContent = `onnxruntime ${runtime.onnxruntime || ""}`.trim();
-      badge.className = "badge ok";
+      stateNode.textContent = `onnxruntime ${runtime.onnxruntime || ""}`.trim();
+      stateNode.className = "state ok";
     } else {
-      badge.textContent = runtime.error || "检测运行时未就绪";
-      badge.className = "badge warn";
+      stateNode.textContent = runtime.error || "检测运行时未就绪";
+      stateNode.className = "state warn";
     }
     const plugin = info.plugin || {};
     el("pluginBadge").textContent = `${plugin.display_name || "出图审核"} ${plugin.version || ""}`.trim();

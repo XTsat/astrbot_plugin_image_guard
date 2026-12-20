@@ -704,9 +704,9 @@ export default {
       const violation = Boolean(data.violation);
       const categories = Array.isArray(data.categories) ? data.categories : [];
       const categoryText = categories.length
-        ? categories
-            .map((key) => `<span class="badge${violation ? " bad" : ""}">${escapeHtml(categoryLabel(key))}</span>`)
-            .join(" ")
+        ? `<span class="state${violation ? " bad" : ""}">${categories
+            .map((key) => escapeHtml(categoryLabel(key)))
+            .join("、")}</span>`
         : '<span class="muted">没有命中任何事项</span>';
       const confidence = Number(data.confidence);
       const confidenceText = Number.isFinite(confidence) ? `${Math.round(confidence * 100)}%` : "—";
@@ -718,8 +718,8 @@ export default {
       const reason = String(data.reason || "");
 
       return `<div class="kv"><span>结论</span><span>${
-        violation ? '<span class="badge bad">违规</span>' : '<span class="badge ok">未违规</span>'
-      }${data.cached ? ' <span class="badge">命中缓存</span>' : ""}</span></div>
+        violation ? '<span class="state bad">违规</span>' : '<span class="state ok">未违规</span>'
+      }${data.cached ? "（命中缓存）" : ""}</span></div>
         <div class="kv"><span>真发出去时</span><span>${escapeHtml(action)}</span></div>
         <div class="kv"><span>命中事项</span><span>${categoryText}</span></div>
         <div class="kv"><span>严重度</span><span>${escapeHtml(severityLabel(data.severity))}</span></div>
@@ -752,11 +752,11 @@ export default {
       }
       el("thumbs").innerHTML = [...state.items.values()]
         .map((item) => {
-          let chip = '<span class="chip">待检测</span>';
-          if (item.failed) chip = '<span class="chip bad">失败</span>';
-          else if (item.scoring) chip = '<span class="chip">检测中…</span>';
+          let chip = '<span class="state">待检测</span>';
+          if (item.failed) chip = '<span class="state bad">失败</span>';
+          else if (item.scoring) chip = '<span class="state">检测中…</span>';
           else if (item.score && item.score.value != null) {
-            chip = `<span class="chip ${toneOf(item.score.value)}">${Number(item.score.value).toFixed(1)}${
+            chip = `<span class="state ${toneOf(item.score.value)}">${Number(item.score.value).toFixed(1)}${
               item.stale ? "?" : ""
             }</span>`;
           }

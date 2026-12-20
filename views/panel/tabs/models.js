@@ -28,7 +28,7 @@ export default {
             <p class="hint">权重不随插件分发，按需落到插件数据目录的 <code class="mono">models/</code> 里。下载或上传到本地之后，要重载一次插件才会加载新权重；面板里的「打码测试」也会跟着用上新档位。</p>
           </div>
           <div class="row-actions">
-            <span id="mRuntime" class="badge">—</span>
+            <span id="mRuntime" class="state">—</span>
             <button id="mRefresh" class="ghost" type="button">刷新</button>
           </div>
         </div>
@@ -84,21 +84,18 @@ export default {
         title: "写实（推荐）",
         intro:
           "真人照片向，带 anus / make_love 这类场景类别，真人图与二次元图都能用——不知道群里会发什么图时选这一族。二次元图上召回比下面的二次元档略低。",
-        badge: "通用首选",
       },
       {
         key: "anime",
         title: "二次元检测",
         intro:
           "纯二次元 / 同人图训练，二次元图召回最高、体积最小、速度最快；短板是没有 make_love 这类场景类别，真人图召回低。群里只发二次元图时选它。",
-        badge: "纯二次元图",
       },
       {
         key: "anime_seg",
         title: "二次元分割",
         intro:
           "按部位分割，框最贴边（局部打码时周围画面保得住），带 anus / vagina 类别；female face / male face 不会被打码。原生 640 / 1280 输入，medium 更准但慢。",
-        badge: "框最贴边",
       },
     ];
 
@@ -106,13 +103,13 @@ export default {
 
     function renderRuntime(describe) {
       const runtime = (describe && describe.runtime) || {};
-      const badge = el("mRuntime");
+      const stateNode = el("mRuntime");
       if (runtime.ready) {
-        badge.textContent = `onnxruntime ${runtime.onnxruntime || "就绪"}`;
-        badge.className = "badge ok";
+        stateNode.textContent = `onnxruntime ${runtime.onnxruntime || "就绪"}`;
+        stateNode.className = "state ok";
       } else {
-        badge.textContent = runtime.error || "onnxruntime 未就绪";
-        badge.className = "badge warn";
+        stateNode.textContent = runtime.error || "onnxruntime 未就绪";
+        stateNode.className = "state warn";
       }
     }
 
@@ -128,8 +125,8 @@ export default {
       const installed = Boolean(item.installed);
       const size = installed ? fmtBytes(item.bytes) : `约 ${fmtBytes(item.approx_bytes)}`;
       const status = installed
-        ? `<span class="badge ok">已安装</span>${item.current ? '<span class="badge">当前档位</span>' : ""}`
-        : '<span class="badge warn">未安装</span>';
+        ? `<span class="state ok">已安装${item.current ? "（当前档位）" : ""}</span>`
+        : '<span class="state warn">未安装</span>';
       const actions = installed
         ? `<button class="danger-solid" type="button" data-act="delete" data-preset="${escapeHtml(item.preset)}">${
             pendingDelete === item.preset ? "确认删除" : "删除"
@@ -146,7 +143,7 @@ export default {
           <div class="model-title">
             <b>${escapeHtml(item.label || item.preset)}</b>
             ${status}
-            <span class="badge mono">${escapeHtml(size)}</span>
+            <span class="muted-line mono">${escapeHtml(size)}</span>
           </div>
           <div class="muted-line mono">${escapeHtml(item.filename || "")}</div>
           ${item.note ? `<div class="muted-line">${escapeHtml(item.note)}</div>` : ""}
@@ -177,7 +174,6 @@ export default {
         return `<div class="model-section">
           <div class="card-head">
             <h2>${escapeHtml(family.title)}</h2>
-            <span class="badge ok">${escapeHtml(family.badge)}</span>
             <span class="muted-line">${installedCount}/${items.length} 已安装</span>
           </div>
           <p class="legend">${escapeHtml(family.intro)}</p>
