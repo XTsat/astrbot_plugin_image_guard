@@ -1,17 +1,18 @@
 # AGENTS.md — AstrBot 插件模板
 
-> 本文件是任何 AI 编码代理（agent）进入 **AstrBot 插件项目** 时的**必读入口**：身份、必须遵守的硬规则、细则索引。规范正文按主题外置在 `docs/`，**动手前按索引读对应页**（不在自动注入范围内，`read` 打开）。
+> 本文件是任何 AI 编码代理（agent）进入 **AstrBot 插件项目** 时的**必读入口**：身份、必须遵守的硬规则、细则索引。规范正文按主题外置在 `agent-docs/`，**动手前按索引读对应页**（不在自动注入范围内，`read` 打开）。
 > 适用项目：`astrbot_plugin_image_guard`（展示名「出图审核」），AstrBot 插件（Python）。
 >
-> **模板版本**：v0.3.2（2026-12-03） —— 本行标记本文件对应的 `astrbot-plugin` 模板版本。回填项目内容时**不要改动本行**；只有从上游合并到新版本时才把它更新为合并到的版本。
+> **模板版本**：v0.4.12（2026-12-20） —— 本行标记本文件对应的 `astrbot-plugin` 模板版本。回填项目内容时**不要改动本行**；只有从上游合并到新版本时才把它更新为合并到的版本。
 > **来源**：本文件是 [agent-templates](https://github.com/XTsat/agent-templates) 的 `templates/astrbot-plugin/AGENTS.md` 副本，最新版见该仓库 `main` 分支。
-> 用户说「更新 AGENTS」时：拉取来源模板最新版 → 跑上游 `tools/sync-check.sh <本项目路径>` 拿缺失清单（版本号一致 ≠ 正文齐全，核对同目录 `check-anchors.txt`）→ 与本地逐节比对（**含 `docs/` 各细则页**）→ 合并（保留本项目已回填的插件名、命令前缀、目录结构与项目特有约定）→ 展示 diff 与改动清单，等用户确认后落盘，并把头部「模板版本」改为合并到的版本。**`docs/` 必须整个带走**——缺页 = 那一类规则静默失效。**禁止整文件覆盖**。
+> **版本自检（工作时顺手做，别打扰）**：本会话**首次要写文件或准备提交前**做一次（每会话最多一次）——取上游 `https://raw.githubusercontent.com/XTsat/agent-templates/main/templates/astrbot-plugin/AGENTS.md` 头部的「模板版本」行（有 `web_fetch` 用 `web_fetch`，否则 `curl -fsSL --max-time 8 <URL>`），与本文件同格式行比较（忽略括号日期）。**只要上游版本比本文件新（major/minor/patch 任一更高）**，就在本轮回复末尾加一句提醒（`astrbot-plugin 模板 vX.Y.Z → 上游 vA.B.C，说「更新 AGENTS」可合并`）；已最新、或取不到（离线/无网/404）一律静默跳过，**不得因此中断任务，也不得自动改文件或提交**。
+> 用户说「更新 AGENTS」时：拉取来源模板最新版 → 跑上游 `tools/sync-check.sh <本项目路径>` 拿缺失清单（版本号一致 ≠ 正文齐全，核对同目录 `check-anchors.txt`）→ 与本地逐节比对（**含 `agent-docs/` 各细则页**）→ 合并（保留本项目已回填的插件名、命令前缀、目录结构与项目特有约定）→ 展示 diff 与改动清单，等用户确认后落盘，并把头部「模板版本」改为合并到的版本。**`agent-docs/` 必须整个带走**——缺页 = 那一类规则静默失效。**禁止整文件覆盖**。
 
 ---
 
 ## 1. 项目概览
 
-AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤器）；新建项目优先单文件，复杂再分层。文件清单与目录树见 [`docs/structure.md`](docs/structure.md)。
+AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤器）；新建项目优先单文件，复杂再分层。文件清单与目录树见 [`agent-docs/structure.md`](agent-docs/structure.md)。
 
 **本项目**：`astrbot_plugin_image_guard`（展示名「出图审核」），接管 AstrBot 的**发送层**，让机器人要发出的每一张图片都先跑一次本地 NSFW 检测（可选再加一道多模态模型审查），只糊检出部位或按违规事项整张处理，然后照常发送。**不产出图片、不改动其它插件**：`astrbot_plugin_comic_parser` 只作为检测与打码实现的参考，运行时不 import 它。
 
@@ -42,7 +43,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 
 ## 2. 目录结构与架构
 
-两种架构风格的取舍、各层职责、新增常量与配置项的落点见 [`docs/structure.md`](docs/structure.md)。硬约束：依赖方向单向（`main.py → core → utils / domain`），`domain` 不依赖任何人。
+两种架构风格的取舍、各层职责、新增常量与配置项的落点见 [`agent-docs/structure.md`](agent-docs/structure.md)。硬约束：依赖方向单向（`main.py → core → utils / domain`），`domain` 不依赖任何人。
 
 **本项目采用：分层多文件**，落点固定如下，新增代码按此归位：
 
@@ -58,7 +59,7 @@ AstrBot 插件是 `Star` 子类 + 装饰器（指令组、事件监听、过滤�
 
 ```
 astrbot_plugin_image_guard/
-├── AGENTS.md                    # 本文件（入口）+ docs/ 细则页 + check-anchors.txt
+├── AGENTS.md                    # 本文件（入口）+ agent-docs/ 细则页 + check-anchors.txt
 ├── main.py                      # Star 子类：接管发送入口、配置热应用、/图审状态、面板 Web API
 ├── metadata.yaml                # 插件元数据（版本源）
 ├── _conf_schema.json            # 配置 Schema（扁平 8 个顶层 key）
@@ -92,34 +93,41 @@ astrbot_plugin_image_guard/
 5. **面板契约**：路由统一 `/{PLUGIN_NAME}/panel/<action>`，成功返回 `{status:"ok",data}`，业务错误抛 `PanelError` 转 4xx。新增接口要同步 `main.py::_register_panel_apis`、`core/panel.py`、`views/panel/app.js` 的 `EP` 与调用处。
 6. **配置 i18n**：配置文案走 `.astrbot-plugin/i18n/<locale>.json` 的 `config.<点分路径>.{description,hint,labels}`；`_conf_schema.json` 里的中文作为回退。新增枚举项时两边同步，并保证 `labels` 数量与 `options` 一致。
 7. **数据目录**：`StarTools.get_data_dir(PLUGIN_NAME)` 下的 `models/`（权重）与 `temp/`（审核产物、面板暂存）；临时产物不能发完就删。
-8. **配置分组沿用现有三组**：`censor` / `model` / `llm` 保留各组名字，[`docs/config.md`](docs/config.md) 的组名词表（基础/触发/输出/数据/高级/调试）在本项目不适用——`llm.policy` 已在第 2 层，再套一层词表组就是第 3 层（超深度上限），而改 key 路径会让老用户配置失效。新增配置项放进现有最贴合的那一组，不要新起第 4 个顶层组；组级文案（`config.<组名>.description` / `.hint`）两份 locale 都要写。
+8. **配置分组沿用现有三组**：`censor` / `model` / `llm` 保留各组名字，[`agent-docs/config.md`](agent-docs/config.md) 的组名词表（基础/触发/输出/数据/高级/调试）在本项目不适用——`llm.policy` 已在第 2 层，再套一层词表组就是第 3 层（超深度上限），而改 key 路径会让老用户配置失效。新增配置项放进现有最贴合的那一组，不要新起第 4 个顶层组；组级文案（`config.<组名>.description` / `.hint`）两份 locale 都要写。
 
 ## 3. 技术栈与依赖
 
-Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requirements.txt`、复杂依赖惰性 import；禁止无关依赖，禁止把日志库写进 `requirements.txt`。细则见 [`docs/code.md`](docs/code.md)。
+Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requirements.txt`、复杂依赖惰性 import；禁止无关依赖，禁止把日志库写进 `requirements.txt`。细则见 [`agent-docs/code.md`](agent-docs/code.md)。
 
 **本项目依赖**：`Pillow`（打码）、`httpx`（取图）、`numpy` + `onnxruntime`（ONNX 推理）。`onnxruntime` 约 100MB，**不进 `requirements.txt`**，由 `core/nsfw/deps.py::ensure_onnxruntime()` 在打开审核时按需安装；缺它时插件仍能加载，整张糊只需 Pillow，局部打码与评分按失败策略兜底。**权重下载用 aiohttp**（`core/nsfw/weights.py`），AstrBot 运行时已自带。
 
 ## 4. 核心代码规范
 
-硬规则（不可让步，细则见 [`docs/code.md`](docs/code.md)）：
+硬规则（不可让步，细则见 [`agent-docs/code.md`](agent-docs/code.md)）：
 
-- **日志唯一来源** `from astrbot.api import logger`：禁止 `import logging` / `logging.getLogger(...)`（含「SDK 缺失时退回标准库」这类降级分支），禁止 `loguru` 等第三方日志库；日志必须带 `[{PLUGIN_NAME}]` 前缀。
+- **日志唯一来源** `from astrbot.api import logger`：禁止 `import logging` / `logging.getLogger(...)`（含「SDK 缺失时退回标准库」这类降级分支），禁止 `loguru` 等第三方日志库；日志必须带 `[{PLUGIN_NAME}]` 前缀。**存量代码同样受检**：不因「历史遗留 / fork 带进来的旧写法」豁免，跑 `tools/sync-check.sh <项目路径>` 的「代码」栏，`❗日志存量` 即不合格。
 - **类型**：函数签名全量注解；禁止 `Any`；禁止 `# type: ignore`。
 - **并发**：禁止阻塞事件循环；渲染/计算重活走 `asyncio.to_thread` 或子进程。
-- **视图**：页面对后端只走 bridge，禁止裸 `fetch` / `new EventSource`（沙箱 iframe 里必然 401）。
+- **视图**：页面对后端只走 bridge，禁止裸 `fetch` / `new EventSource`（沙箱 iframe 里必然 401）；切 tab 不得因滚动条出现 / 消失而横向跳动——所有 tab 共用一个滚动容器并写 `scrollbar-gutter: stable`；视图本身不放状态徽章——徽章只标外部服务的连接 / 同步状态。
 - **错误**：外部 IO 必须 try/except 并记录日志；禁止静默吞异常、禁止空 `except: pass`。
+- **生图自带中文字体**：插件自己画图时**不得假定系统里有中文字体**（精简镜像常缺，缺了 Pillow 会把汉字画成方块且不报错）；字体文件随插件放（如 `assets/fonts/`）并按绝对路径加载，加载失败记日志并回落。选哪款字体是**推荐、不强制**：体积敏感时优先精简子集字体（[TTF-Min](https://github.com/XTsat/TTF-Min)），已有可用字体不必换。
+- **模型调用**：取 Provider 走「异步优先、同步回退」；`text_chat` 失败（超时 / 取不到模型 / 不支持图像）**禁止静默当作成功或放行**，必须显式报错或按配置降级；独立问答要隔离会话（`contexts=[]`）。细则见 [`agent-docs/llm.md`](agent-docs/llm.md)。
+- **插件间调用**：跨插件只走 AstrBot 4.30.4+ 的服务接口（`@service_contract` / `ctx.service.provide` / `require` / `attach`），**禁止 import 其他插件目录**；用了就在 `astrbot_version` 写下限 `>=4.30.4`。细则见 [`agent-docs/plugin-services.md`](agent-docs/plugin-services.md)。
 
-命名、类型细节、注释、错误处理与降级、并发写法、回复消息、权限、指令注册示例、配置读取模式：见 [`docs/code.md`](docs/code.md)；PR 描述另见 [`docs/notes.md`](docs/notes.md)。
+命名、类型细节、注释、错误处理与降级、并发写法、回复消息、权限、指令注册示例、配置读取模式：见 [`agent-docs/code.md`](agent-docs/code.md)；PR 描述另见 [`agent-docs/notes.md`](agent-docs/notes.md)。
 
 ## 5. 配置与数据文件
 
-- `metadata.yaml` 的字段、`category` 市场分类、改动后的同步动作：见 [`docs/metadata.md`](docs/metadata.md)。
-- `_conf_schema.json` 的字段格式、分组与折叠、默认值：见 [`docs/config.md`](docs/config.md)。
+- `metadata.yaml` 的字段、`category` 市场分类、改动后的同步动作：见 [`agent-docs/metadata.md`](agent-docs/metadata.md)。
+- `_conf_schema.json` 的字段格式、分组与折叠、默认值：见 [`agent-docs/config.md`](agent-docs/config.md)。
 - **schema 是扁平字典**：顶层 key 即配置项 key，禁止 `fields`/`schemaVersion` 之类自造外壳——套错外壳 = 一个配置项都不生成，也不报错。
 - **用户数据只能落插件数据目录** `astrbot/data/plugin_data/<插件名>/`（`StarTools.get_data_dir()`）；**禁止写进插件自身目录**——更新/重装会覆盖插件目录，数据直接丢。
 - 新增或修改配置项必须**五处同步**：`domain/constants.py`（默认值）→ `domain/config.py`（字段 + 脏值兜底 + `signature()`）→ `_conf_schema.json` + 代码读取 → README 中英配置表 → `.astrbot-plugin/i18n` 的 `config.*`（有枚举选项时）。
+- **`hint` 只写用户必须知道的事**：填这一项前非知道不可的就写全（占位符表、格式示例、取值后果都在这里，别让人去翻 README），不是非知道不可的原理、依据、变更历史一概删掉——长度跟着必要性走，不以字数论。
+- 让用户选模型用 `_special: "select_provider"`，**留空 = 当前会话的对话模型**；解析见 [`agent-docs/llm.md`](agent-docs/llm.md)。
 - 依赖新版才有的字段或能力（如 `views` 的 ChatUI target）时，必须在 `metadata.yaml` 的 `astrbot_version` 写下限——旧版对未知字段**静默忽略**，填了不生效且不报错。
+- 依赖其他插件：在 `metadata.yaml` 的 `dependencies` 写小写 `author/name` 与带引号的 PEP 440 范围（4.30.4+）；必须依赖才写，可降级的走 `probe()` / `require(timeout=0)` 回落。细则见 [`agent-docs/plugin-services.md`](agent-docs/plugin-services.md)。
+- **页面显示名**：独立插件页的侧边栏 / 悬停卡片 / 详情页标题只认 `metadata.yaml` 的 `views[].title`，**不声明就回落成页面目录名**；目录名不像给人看的名词时声明一条最小 `views`（`name` 必须等于目录名）。`title` 写插件名或它的短变体（去英文副名、去修饰词、截短或换核心词），不写成描述句，页面里有什么写 `description`。`views` 自 AstrBot 4.30.0 起才被读取，更早版本静默回落、页面与功能照常，属纯显示降级，不必因此抬高 `astrbot_version`。细则见 [`agent-docs/metadata.md`](agent-docs/metadata.md)。
 
 本项目现有配置项（顶层 key）：
 
@@ -132,7 +140,7 @@ Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requir
 
 ## 6. 指令注册与命令清单
 
-指令组 / 子命令 / 事件监听的注册示例、README 命令表格式：见 [`docs/code.md`](docs/code.md)。硬约束：**管理类命令必须加** `@filter.permission_type(filter.PermissionType.ADMIN)`。
+指令组 / 子命令 / 事件监听的注册示例、README 命令表格式：见 [`agent-docs/code.md`](agent-docs/code.md)。硬约束：**管理类命令必须加** `@filter.permission_type(filter.PermissionType.ADMIN)`。**LLM 工具不继承命令权限**：把功能注册成 `@filter.llm_tool` 时，写操作必须在函数体内自己 `event.is_admin()` 判权，细则见 [`agent-docs/llm-tools.md`](agent-docs/llm-tools.md)。
 
 本项目：面板从插件详情页进入，不提供聊天命令。
 
@@ -146,26 +154,34 @@ Python **3.12+**（AstrBot ≥ v4.14.7 的运行要求）。依赖只进 `requir
 
 | 你要做的事 | 先读 |
 |---|---|
-| 写 / 改 `CHANGELOG.md`（流程、写作视角、版本号时机） | [`docs/changelog.md`](docs/changelog.md) |
-| CHANGELOG 分组格式、加粗、破坏性标记、老版本折叠 | [`docs/changelog-format.md`](docs/changelog-format.md) |
-| 写 / 改 `README.md`（写作视角、表头与四大板块、双语） | [`docs/readme.md`](docs/readme.md) |
-| 写 / 改 `metadata.yaml`（`category` 分类等） | [`docs/metadata.md`](docs/metadata.md) |
-| 写 / 改 `_conf_schema.json`（字段、分组折叠） | [`docs/config.md`](docs/config.md) |
-| 写 / 改 `views/`（bridge、沙箱、配色、i18n） | [`docs/views.md`](docs/views.md) |
-| 写代码（命名、日志、并发、指令、配置读取） | [`docs/code.md`](docs/code.md) |
-| 定目录结构、分层、新文件放哪 | [`docs/structure.md`](docs/structure.md) |
-| 写 PR 描述 | [`docs/notes.md`](docs/notes.md) |
-| 提交信息（type / scope / subject / 正文 / 粒度）、版本号与验证 | [`docs/commit.md`](docs/commit.md) |
-| 收尾自查（每次改动 / 提交前 / 按需） | [`docs/checklist.md`](docs/checklist.md) |
+| 写 / 改 `CHANGELOG.md`（流程、写作硬标准、版本号时机） | [`agent-docs/changelog.md`](agent-docs/changelog.md) |
+| CHANGELOG 分组格式、加粗、破坏性标记、老版本折叠 | [`agent-docs/changelog-format.md`](agent-docs/changelog-format.md) |
+| 写 / 改 `README.md`（写作视角、表头与四大板块、双语） | [`agent-docs/readme.md`](agent-docs/readme.md) |
+| 写 / 改 `metadata.yaml`（`category` 分类等） | [`agent-docs/metadata.md`](agent-docs/metadata.md) |
+| 写 / 改 `_conf_schema.json`（字段、分组折叠） | [`agent-docs/config.md`](agent-docs/config.md) |
+| 写 / 改 `views/`（目录、bridge、后端接口、沙箱） | [`agent-docs/views.md`](agent-docs/views.md) |
+| 视图样式与文案（布局、配色、徽章、滚动条、标题、i18n 文案） | [`agent-docs/views-style.md`](agent-docs/views-style.md) |
+| 写代码（命名、日志、并发、指令、配置读取）、生图与中文字体 | [`agent-docs/code.md`](agent-docs/code.md) |
+| 调用大模型 / Provider（取模型、text_chat、流式、多模态、失败语义） | [`agent-docs/llm.md`](agent-docs/llm.md) |
+| 让模型调用插件功能（`@filter.llm_tool`、工具描述、权限、命名冲突） | [`agent-docs/llm-tools.md`](agent-docs/llm-tools.md) |
+| 提供 / 调用插件间服务、声明插件依赖（AstrBot 4.30.4+） | [`agent-docs/plugin-services.md`](agent-docs/plugin-services.md) |
+| 定目录结构、分层、新文件放哪 | [`agent-docs/structure.md`](agent-docs/structure.md) |
+| 写 PR 描述 | [`agent-docs/notes.md`](agent-docs/notes.md) |
+| 提交信息（type / scope / subject / 正文 / 粒度）、版本号与验证 | [`agent-docs/commit.md`](agent-docs/commit.md) |
+| 收尾自查（每次改动 / 提交前 / 按需） | [`agent-docs/checklist.md`](agent-docs/checklist.md) |
 
-**多会话并行**：改 `CHANGELOG.md` / `README.md` 这类共享文件前必须先读取当前内容，只做定位式追加，**严禁整文件覆盖**（会盖掉他人条目）。完整协议见 [`docs/changelog.md`](docs/changelog.md) 的「多会话并行开发」节——**该文件缺失时本句只是残缺提醒，协议本身失效**（上表任一文件缺失同理，`docs/` 须整个带走）。
+> **CHANGELOG 硬标准（写在这里，不必翻页）**：每条必须能回答「使用者手上的版本到这个版本，他**感知到**什么不同」。出现类名/函数名/模块名、文件路径、源码后缀、缓存与并发策略、日志埋点、重构或依赖升级 = **不合规——格式再对也不合规**。纯内部改动不记入。**上一版用户没见过的行为改动只能记「新增」**——它下面的修复 / 变更只是这个新功能的组成部分，标成修复 / 变更 / 性能 = 不合规。逐条判据、正反例与 30 秒自检见 [`agent-docs/changelog.md`](agent-docs/changelog.md) 的「写作硬标准」。
+
+**多会话并行**：改 `CHANGELOG.md` / `README.md` 这类共享文件前必须先读取当前内容，只做定位式追加，**严禁整文件覆盖**（会盖掉他人条目）。完整协议见 [`agent-docs/changelog.md`](agent-docs/changelog.md) 的「多会话并行开发」节——**该文件缺失时本句只是残缺提醒，协议本身失效**（上表任一文件缺失同理，`agent-docs/` 须整个带走）。
 
 ## 8. 提交与发布流程
 
-- **提交前必须先向用户展示**：待提交文件清单 + `git diff --stat` + **2–3 个候选提交标题**（注明侧重并标出推荐项），用户选定后才 commit。
-- **只有用户明确要求时才 commit**；**禁止自动推送**：commit 后停手汇报，不得顺势 push；推送须复述用户本轮原话、展示待推提交（hash + 标题）与目标分支/tag，取得本轮确认后才推；授权一次性，不延续（确认 commit ≠ 授权 push）。
+- **功能完整做完就主动展示提交方案**：任务目标全部达成、验证命令跑通、README / CHANGELOG 已同步、改动可单独描述与回滚时，**不等用户先开口**：待提交文件清单 + `git diff --stat` + **2–3 个候选提交标题**（注明侧重并标出推荐项）。
+- **功能未完整就不提提交**：中间态、验证未过、有未完成子项或待用户拍板取舍时，只汇报进度与下一步，不提示提交、也不问「要不要提交」；禁止用「需要提交的话告诉我，我给候选提交标题」被动等待。判定口径见 [`agent-docs/commit.md`](agent-docs/commit.md)「何时展示提交方案」。
+- **用户选定标题（或自拟并确认）后才 commit**；**禁止自动推送**：commit 后停手汇报，不得顺势 push；推送须复述用户本轮原话、展示待推提交（hash + 标题）与目标分支/tag，取得本轮确认后才推；授权一次性，不延续（确认 commit ≠ 授权 push）。
 - **版本号只在准备发布时递增**：日常提交不碰 `metadata.yaml` 的 `version`；一次发版汇总多个提交后才确认版本号，并把 README 徽章、i18n 等辅助位置同步到同一新号。
-- 提交信息的内容标准（各 type 用法、scope、subject 长度、正文与 footer、提交粒度、正反例）、SemVer 档位与提交前验证命令见 [`docs/commit.md`](docs/commit.md)。
+- **测试默认不写**：不主动新建测试文件、不为每次改动补测试、不把测试当提交门槛——只有用户明确要求「写测试 / 加单测」时才写。**禁止为「防止某实现被改回去」写测试**锁死内部细节（函数名、日志字符串、私有结构），那会让正常重构变红；验证靠 `python -c "import main"` 与格式检查跑通，不靠断言实现。
+- 提交信息的内容标准（各 type 用法、scope、subject 长度、正文与 footer、提交粒度、正反例）、SemVer 档位与提交前验证命令见 [`agent-docs/commit.md`](agent-docs/commit.md)。
 
 本项目没有测试框架，**实际使用的自检命令**（提交前必须全部 exit 0）：
 
@@ -180,7 +196,7 @@ grep -rn 'import logging\|loguru\|# type: ignore' --include='*.py' .   # 必须�
 
 ## 9. 最终检查清单
 
-三档清单（每次改动完成时 / 提交前 / 按需）见 [`docs/checklist.md`](docs/checklist.md)。每次收尾至少自查三条：日志来源只有 `astrbot.api`、README 与 CHANGELOG 已同步、`python -c "import main"` 无语法错误。
+三档清单（每次改动完成时 / 提交前 / 按需）见 [`agent-docs/checklist.md`](agent-docs/checklist.md)。每次收尾至少自查三条：日志来源只有 `astrbot.api`、README 与 CHANGELOG 已同步、`python -c "import main"` 无语法错误。
 
 本项目改动审核链路或面板时额外必查：
 
