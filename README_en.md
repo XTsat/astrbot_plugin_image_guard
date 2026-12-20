@@ -45,6 +45,46 @@ Open “Image Guard Panel” from the plugin detail page in the WebUI. Five tabs
 
 The panel works even when the guard is off, so you can try detection and censoring before enabling it.
 
+## For other plugins
+
+The plugin exposes its moderation and censoring capability as an AstrBot plugin service (AstrBot 4.30.4+): it is provided as soon as the plugin loads and does not require the Image guard switch; other plugins call it with `ctx.service.require` and do not need to install weights or wire up a model again.
+
+- Plugin ID: `xtsat/astrbot_plugin_image_guard`
+- Service ID: `image-guard` — four methods, usable separately or as one call
+
+```python
+service = await ctx.service.require(
+    plugin_id="xtsat/astrbot_plugin_image_guard",
+    service_id="image-guard",
+)
+
+# check and censor in one call (same rules and fallbacks as the send path)
+result = await service.moderate("/path/to/image.jpg")
+if result["action"] == "censor":
+    send(result["path"])          # censored copy, ready to send
+elif result["action"] == "pass":
+    send("/path/to/image.jpg")    # original, untouched
+# "block": do not send
+
+# or use a single capability
+det = await service.detect("/path/to/image.jpg")       # detection only: boxes, score
+await service.censor("/path/to/image.jpg", boxes=det["boxes"])   # censor given boxes
+await service.review("/path/to/image.jpg")            # model review only
+```
+
+| Method | Arguments | Key result fields |
+|--------|-----------|-------------------|
+| `detect` | `image`, `threshold?` | `ok`, `score` (0-100 explicit score), `coverage`, `boxes`, `labels`, `detections`, `width`, `height` |
+| `censor` | `image`, `boxes?` or `full?`, `style?`, `block?`, `padding?`, `full_area?` | `ok`, `changed`, `full`, `path` (product), `bytes`, `coverage` |
+| `review` | `image` | `ok`, `violation`, `categories`, `severity`, `reason`, `confidence`, `action`, `cached` |
+| `moderate` | `image`, `use_llm?`, `style?`, `block?`, `padding?`, `full_area?`, `threshold?` | `ok`, `action` (`pass` / `censor` / `block`), `path`, `censored`, `full`, `score`, `boxes`, `labels`, `review` |
+
+Notes:
+
+- `image` accepts a local path, `file://`, `http(s)://` or `base64://<base64>`; all arguments and results are plain serializable types
+- censoring works on a copy and never touches the original; products live under the plugin data directory's `temp/` and expire automatically
+- when `ok` is `false`, check `error`; `moderate` still returns a deterministic action following the plugin's failure policy, never a silent pass
+
 ## Configuration
 
 Change these on the plugin settings page in the WebUI; they take effect immediately, no restart needed.

@@ -45,6 +45,46 @@
 
 面板本身不受审核开关影响：把「出图审核」关掉时也能用它试检测与打码。
 
+## 给其它插件用
+
+本插件把审核与打码能力注册成了 AstrBot 的插件服务（需要 AstrBot 4.30.4+）：插件加载即提供，不用打开「出图审核」总开关；其它插件用 `ctx.service.require` 就能调用，不用重复装权重或接模型。
+
+- 插件 ID：`xtsat/astrbot_plugin_image_guard`
+- 服务 ID（`image-guard`）：四个方法，既能单独用也能一步完成
+
+```python
+service = await ctx.service.require(
+    plugin_id="xtsat/astrbot_plugin_image_guard",
+    service_id="image-guard",
+)
+
+# 审核 + 按检出打码一步完成（与发送链路同一套判定与兜底）
+result = await service.moderate("/path/to/image.jpg")
+if result["action"] == "censor":
+    send(result["path"])          # 打码产物，可直接当图片发
+elif result["action"] == "pass":
+    send("/path/to/image.jpg")    # 原图照发
+# "block"：不要发
+
+# 也可以只调单个能力
+det = await service.detect("/path/to/image.jpg")       # 只检测，拿 boxes / 分数
+await service.censor("/path/to/image.jpg", boxes=det["boxes"])   # 只按框打码
+await service.review("/path/to/image.jpg")            # 只跑模型审查
+```
+
+| 方法 | 入参 | 返回要点 |
+|------|------|----------|
+| `detect` | `image`、`threshold?` | `ok`、`score`（0-100 露骨指数）、`coverage`、`boxes`、`labels`、`detections`、`width`、`height` |
+| `censor` | `image`、`boxes?` 或 `full?`、`style?`、`block?`、`padding?`、`full_area?` | `ok`、`changed`、`full`、`path`（产物）、`bytes`、`coverage` |
+| `review` | `image` | `ok`、`violation`、`categories`、`severity`、`reason`、`confidence`、`action`、`cached` |
+| `moderate` | `image`、`use_llm?`、`style?`、`block?`、`padding?`、`full_area?`、`threshold?` | `ok`、`action`（`pass` / `censor` / `block`）、`path`、`censored`、`full`、`score`、`boxes`、`labels`、`review` |
+
+说明：
+
+- `image` 支持本地路径、`file://`、`http(s)://` 与 `base64://<base64>`；参数与返回值都是可序列化的基础类型
+- 打码只在副本上做，原图不会动；产物位于插件数据目录的 `temp/` 下，按过期时间自动清理
+- 返回的 `ok` 为 `false` 时看 `error`；`moderate` 即使失败也会按插件配置的失败策略给出确定动作，不会静默放行
+
 ## 配置
 
 在 WebUI 插件详情页的设置里改，改完即时生效，不用重启。
