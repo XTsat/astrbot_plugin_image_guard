@@ -26,7 +26,6 @@ from .constants import (
     DEFAULT_LLM_FAIL_ACTION,
     DEFAULT_LLM_MAX_IMAGES,
     DEFAULT_LLM_NOTICE,
-    DEFAULT_LLM_PROMPT_TEMPLATE,
     DEFAULT_LLM_SYSTEM_PROMPT,
     DEFAULT_LLM_TIMEOUT,
     DEFAULT_MODEL_ENABLED,
@@ -103,6 +102,15 @@ def _as_choice(value: Any, choices: tuple[str, ...], default: str) -> str:
     return text if text in choices else default
 
 
+def _as_criteria_list(value: Any) -> list[dict[str, str]]:
+    """把配置里的判定口径（template_list 的 list[dict] 或旧字符串）收敛成 list[dict]。"""
+    items = parse_llm_criteria(value)
+    return [
+        {"key": item.key, "name": item.label, "criteria": item.criteria, "action": item.action}
+        for item in items
+    ]
+
+
 def default_llm_policy() -> dict[str, str]:
     """``LLM_CATEGORIES`` 里每一项的默认动作，构成一份完整策略表。"""
     return {key: action for key, _label, action in LLM_CATEGORIES}
@@ -119,39 +127,64 @@ class LLMCriteria:
 
 
 def default_llm_criteria() -> list[LLMCriteria]:
-    """内置的 10 条判定口径（与 ``LLM_CATEGORIES`` / ``LLM_CRITERIA_DEFAULT`` 一致）。"""
+    """内置的 10 条判定口径（AstrBot template_list 的默认值）。"""
     return [
-        LLMCriteria(key, label, LLM_CRITERIA_DEFAULT.get(key, ""), action)
-        for key, label, action in LLM_CATEGORIES
+        LLMCriteria(key, label, criteria, action)
+        for key, (label, criteria, action) in LLM_CRITERIA_DEFAULT.items()
     ]
 
 
-def parse_llm_criteria(text: Any) -> list[LLMCriteria]:
-    """解析「判定口径模板」：一行一条，``key｜名称｜判定口径｜动作``。
+def parse_llm_criteria(value: Any) -> list[LLMCriteria]:
+    """把「判定口径」配置（AstrBot ``template_list``：每项一个 dict）收敛成条目表。
 
-    空文本 / 一行都解析不出来 → 退回内置 10 条。``#`` 开头的行当注释跳过。
+    每项字段：``key`` / ``name`` / ``criteria`` / ``action``（旧配置里用 ``label`` 也认）。
+    ``key`` 为空或重复的项跳过（以先出现的为准），动作不认识退回 ``pass``。
+    空列表 → 退回内置 10 条。也容忍旧的「一行一条」字符串写法（key｜名称｜口径｜动作）。
     """
-    raw = str(text or "").strip()
-    if not raw:
+    if isinstance(value, str) and value.strip():
+        parsed: list[LLMCriteria] = []
+        for line in value.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [part.strip() for part in re.split(r"[｜|]", line)]
+            if len(parts) < 3 or not parts[0]:
+                continue
+            action = parts[3].strip().lower() if len(parts) > 3 else "pass"
+            if action not in LLM_REVIEW_ACTIONS:
+                action = "pass"
+            parsed.append(LLMCriteria(parts[0].lower(), parts[1] or parts[0], parts[2], action))
+        return _dedupe_criteria(parsed) or default_llm_criteria()
+
+    if not isinstance(value, (list, tuple)):
         return default_llm_criteria()
 
-    parsed: dict[str, LLMCriteria] = {}
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
+    items: list[LLMCriteria] = []
+    for raw in value:
+        if not isinstance(raw, Mapping):
             continue
-        parts = [part.strip() for part in re.split(r"[｜|]", line)]
-        if len(parts) < 3 or not parts[0]:
-            logger.debug(f"[{PLUGIN_NAME}] 忽略格式不对的判定口径行：{line[:60]}")
+        key = str(raw.get("key") or "").strip().lower()
+        if not key:
             continue
-        key = parts[0].strip().lower()
-        label = parts[1] or key
-        criteria = parts[2]
-        action = parts[3].strip().lower() if len(parts) > 3 else "pass"
+        label = str(raw.get("name") or raw.get("label") or key).strip()
+        criteria = str(raw.get("criteria") or "").strip()
+        action = str(raw.get("action") or "pass").strip().lower()
         if action not in LLM_REVIEW_ACTIONS:
             action = "pass"
-        parsed[key] = LLMCriteria(key, label, criteria, action)
-    return list(parsed.values()) or default_llm_criteria()
+        items.append(LLMCriteria(key, label, criteria, action))
+    return _dedupe_criteria(items) or default_llm_criteria()
+
+
+def _dedupe_criteria(items: list[LLMCriteria]) -> list[LLMCriteria]:
+    """按 key 去重（先出现的为准），保序。"""
+    seen: set[str] = set()
+    out: list[LLMCriteria] = []
+    for item in items:
+        if item.key in seen:
+            continue
+        seen.add(item.key)
+        out.append(item)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,9 +208,10 @@ class Settings:
     # ---- 模型审查（第二道闸：把整张图交给能看图的模型判断违规事项）----
     llm_enable: bool = False
     llm_provider_id: str = ""
-    llm_system_prompt: str = DEFAULT_LLM_SYSTEM_PROMPT
-    llm_prompt: str = DEFAULT_LLM_PROMPT_TEMPLATE
-    llm_criteria: str = DEFAULT_LLM_CRITERIA
+    llm_prompt: str = DEFAULT_LLM_SYSTEM_PROMPT
+    llm_criteria: list[dict[str, str]] = field(
+        default_factory=lambda: [dict(item) for item in DEFAULT_LLM_CRITERIA]
+    )
     llm_timeout: int = DEFAULT_LLM_TIMEOUT
     llm_max_images: int = DEFAULT_LLM_MAX_IMAGES
     llm_fail_action: str = DEFAULT_LLM_FAIL_ACTION
@@ -263,10 +297,8 @@ class Settings:
                 switches.get("llm"), _as_bool(llm.get("enable"), False)
             ),
             llm_provider_id=str(llm.get("provider_id") or "").strip(),
-            llm_system_prompt=str(llm.get("system_prompt") or "").strip()
-            or DEFAULT_LLM_SYSTEM_PROMPT,
-            llm_prompt=str(llm.get("prompt") or "").strip() or DEFAULT_LLM_PROMPT_TEMPLATE,
-            llm_criteria=str(llm.get("criteria") or "").strip() or DEFAULT_LLM_CRITERIA,
+            llm_prompt=str(llm.get("prompt") or "").strip() or DEFAULT_LLM_SYSTEM_PROMPT,
+            llm_criteria=_as_criteria_list(llm.get("criteria")),
             llm_timeout=_as_int(
                 llm.get("timeout"),
                 DEFAULT_LLM_TIMEOUT,
@@ -312,9 +344,11 @@ class Settings:
             self.model_enable,
             self.llm_enable,
             self.llm_provider_id,
-            self.llm_system_prompt,
             self.llm_prompt,
-            self.llm_criteria,
+            tuple(
+                (item.get("key", ""), item.get("name", ""), item.get("criteria", ""), item.get("action", ""))
+                for item in self.llm_criteria
+            ),
             self.llm_timeout,
             self.llm_max_images,
             self.llm_fail_action,

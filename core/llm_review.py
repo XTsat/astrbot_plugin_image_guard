@@ -33,7 +33,6 @@ from astrbot.api import logger
 from ..domain.config import LLMCriteria, default_llm_criteria, default_llm_policy, parse_llm_criteria
 from ..domain.constants import (
     DEFAULT_LLM_CACHE_TTL,
-    DEFAULT_LLM_PROMPT_TEMPLATE,
     DEFAULT_LLM_SYSTEM_PROMPT,
     DEFAULT_LLM_FAIL_ACTION,
     DEFAULT_LLM_MAX_IMAGES,
@@ -263,16 +262,34 @@ def decision_for(verdict: LLMVerdict, policy: Mapping[str, str]) -> str:
 
 def build_prompt(
     criteria: Sequence[LLMCriteria] | None = None,
-    template: str = "",
+    prompt: str = "",
 ) -> str:
-    """把判定口径模板填进提示词模板的 ``{criteria}`` 占位符。
+    """生成发给模型的完整提示词：系统提示词（用户可改，开头先说身份与输出格式）在前，判定口径表在后。
 
-    ``template`` 为空时用内置的 ``DEFAULT_LLM_PROMPT_TEMPLATE``，``criteria`` 为空时用内置口径。
+    ``prompt`` 是用户配置的「提示词」（system 提示词）；留空用内置默认。
+    ``criteria`` 是违规事项表（key｜名称｜判定口径），留空用内置 10 条。
     """
     items = list(criteria) if criteria is not None else default_llm_criteria()
     rows = "\n".join(f"- {item.key}｜{item.label}｜{item.criteria}" for item in items)
-    body = str(template or "").strip() or DEFAULT_LLM_PROMPT_TEMPLATE
-    return body.replace("{criteria}", rows)
+    head = str(prompt or "").strip() or DEFAULT_LLM_SYSTEM_PROMPT
+    rules = [
+        "",
+        "违规事项（key｜名称｜判定口径）：",
+        rows,
+        "",
+        "判定要求：",
+        "1. 只按图上真实可见的内容判断；不猜测图外信息，也不因为画面有遮挡就认定违规。",
+        "2. 命中几项就把几项的 key 全部列进 categories，都不命中时 categories 给 []。",
+        "3. 涉未成年人性化（minor_sexual）只要看起来有可能就必须命中，宁可多报。",
+        "4. 拿不准属于哪一类但确实不当，用 other；完全正常就给 violation=false。",
+        "5. severity 取 low / medium / high；confidence 是 0 到 1 之间的小数。",
+        "6. categories 只能取上面事项表里的 key，不要自造 key，不要输出解释性文字。",
+        "",
+        "只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：",
+        '{"violation": true, "categories": ["gore"], "severity": "high", '
+        '"reason": "一句话说明图中可见的具体内容", "confidence": 0.86}',
+    ]
+    return head + "\n" + "\n".join(rules)
 
 
 def provider_meta(provider: Any) -> dict[str, str]:
@@ -323,7 +340,7 @@ class LLMReviewer:
         self._cache_ttl_source = cache_ttl
         self._enabled = False
         self._provider_id = ""
-        self._system_prompt = DEFAULT_LLM_SYSTEM_PROMPT
+        self._prompt = DEFAULT_LLM_SYSTEM_PROMPT
         self._criteria: list[LLMCriteria] = default_llm_criteria()
         self._valid_keys: set[str] = {item.key for item in self._criteria}
         self._timeout = DEFAULT_LLM_TIMEOUT
@@ -331,7 +348,7 @@ class LLMReviewer:
         self._fail_action = DEFAULT_LLM_FAIL_ACTION
         self._policy: dict[str, str] = {item.key: item.action for item in self._criteria}
         self._notice = DEFAULT_LLM_NOTICE
-        self._prompt = build_prompt(self._criteria, DEFAULT_LLM_PROMPT_TEMPLATE)
+        self._prompt = build_prompt(self._criteria, DEFAULT_LLM_SYSTEM_PROMPT)
         # key → (写入时刻, 结论)；OrderedDict 头部是「最久没用过」的
         self._cache: OrderedDict[str, tuple[float, LLMVerdict]] = OrderedDict()
         self._last_provider: dict[str, str] = {"id": "", "model": "", "type": ""}
@@ -391,9 +408,7 @@ class LLMReviewer:
         """
         self._enabled = bool(settings.llm_enable)
         self._provider_id = str(settings.llm_provider_id or "").strip()
-        self._system_prompt = (
-            str(settings.llm_system_prompt or "").strip() or DEFAULT_LLM_SYSTEM_PROMPT
-        )
+        self._prompt = str(settings.llm_prompt or "").strip() or DEFAULT_LLM_SYSTEM_PROMPT
         criteria = parse_llm_criteria(settings.llm_criteria)
         self._criteria = criteria
         self._valid_keys = {item.key for item in criteria}
@@ -408,7 +423,7 @@ class LLMReviewer:
             else DEFAULT_LLM_FAIL_ACTION
         )
         self._notice = bool(settings.llm_notice)
-        self._prompt = build_prompt(criteria, settings.llm_prompt)
+        self._prompt = build_prompt(criteria, self._prompt)
         logger.info(
             f"[{PLUGIN_NAME}] 模型审查配置：{'开' if self._enabled else '关'}｜"
             f"提供商 {self._provider_id or '当前会话默认'}｜超时 {self._timeout}s｜"
@@ -510,7 +525,7 @@ class LLMReviewer:
             "prompt": self._prompt,
             # 本地路径走 MediaResolver 转 data URL：不依赖协议端能不能读本机文件
             "image_urls": [str(path)],
-            "system_prompt": self._system_prompt,
+            "system_prompt": DEFAULT_LLM_SYSTEM_PROMPT,
             # 明确给空：审查对话不写进任何用户会话历史（也不传 session_id）
             "contexts": [],
         }

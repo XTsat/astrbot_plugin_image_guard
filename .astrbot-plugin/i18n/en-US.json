@@ -74,17 +74,13 @@
           "Do not send it"
         ]
       },
-      "system_prompt": {
-        "description": "Opening prompt",
+      "prompt": {
+        "description": "System prompt",
         "hint": "Sent as the system prompt, before the conversation. Empty uses the built-in."
       },
-      "prompt": {
-        "description": "Full prompt template",
-        "hint": "The user prompt text sent to the model; {criteria} is replaced with the criteria table. Empty uses the built-in."
-      },
       "criteria": {
-        "description": "Criteria template",
-        "hint": "One per line: key｜name｜criteria｜action (block / blur / pass). Add, remove or edit lines freely; empty uses the built-in 10."
+        "description": "Violation categories",
+        "hint": "One entry per violation category; add or remove freely. The key is the English id the model outputs, the name is the display name, the criteria describes the picture, and the action decides what happens on a hit."
       }
     }
   }

@@ -74,17 +74,13 @@
           "不发这张"
         ]
       },
-      "system_prompt": {
-        "description": "开头提示词",
-        "hint": "作为 system 提示词发给模型，放在对话最前。留空用内置默认值。"
+      "criteria": {
+        "description": "违规事项",
+        "hint": "一条一个违规事项，可自由增删：事项 key 是模型输出用的英文标识，事项名称是中文名，判定口径描述这类画面，命中后的动作决定怎么处理。"
       },
       "prompt": {
-        "description": "完整提示词模板",
-        "hint": "发给模型的用户提示词全文，可用 {criteria} 占位符引用「判定口径模板」；留空用内置默认。"
-      },
-      "criteria": {
-        "description": "判定口径模板",
-        "hint": "一行一条：key｜名称｜判定口径｜动作（block / blur / pass）。可自由增删改；留空用内置 10 条。"
+        "description": "系统提示词",
+        "hint": "作为系统提示词（system）发给模型，放在对话最前。留空用内置默认值。"
       }
     }
   }
