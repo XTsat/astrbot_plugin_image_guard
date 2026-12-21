@@ -159,7 +159,7 @@ The model review switch lives in the Switches group (`switches.llm`); these are 
 | Violation categories · 违规事项 (`llm.criteria`) | template_list | built-in 10 | A list, one entry per category, free to add/remove/edit. Each entry: key (English id the model outputs), name, criteria text, action on a hit (do not send / cover the whole image / pass) |
 | Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
 | Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |
-| When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | pass the original | On timeout, error or a model without image support: pass the original through (default, local detection is skipped too), follow the local result instead, cover the whole image, or do not send it |
+| When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | follow the local result | On timeout, error or a model without image support: follow the local result (default — leave the decision to local detection and keep running it); cover the whole image; do not send it; or pass the original through (no local detection either) |
 | Notice after a model block · 拦下后补一句提示 (`llm.notice`) | bool | off | Add “N image(s) failed the model review and were dropped” to the message, without naming the category |
 | Verdict cache in seconds · 判定缓存（秒） (`llm.cache_ttl`) | int | 600 | The same image is not reviewed twice within this window; 0 disables caching |
 
@@ -175,7 +175,7 @@ The model review switch lives in the Switches group (`switches.llm`); these are 
 | Illegal goods | `illegal_goods` | do not send |
 | Other people's privacy | `privacy` | do not send |
 | Promotional QR codes | `contact_qr` | cover whole image |
-| Politically sensitive | `politics` | pass |
+| Politically sensitive | `politics` | do not send |
 | Other inappropriate | `other` | pass |
 
 When several categories match, the strictest action wins: do not send > cover whole image > pass. Add, remove or edit entries to change the categories, criteria and actions; entries with an empty or duplicate `key` are skipped, so pick a `key` that is unique. `minor_sexual` defaults to “do not send” and is best left that way.

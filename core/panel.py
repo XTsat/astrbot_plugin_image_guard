@@ -1351,7 +1351,7 @@ def _llm_policy(settings: Settings) -> dict[str, str]:
 
 
 def _coerce_fail_action(value: Any) -> str:
-    """失败策略只认 LLM_FAIL_ACTIONS 里的值，别的值一律当默认（漏过）。"""
+    """失败策略只认 LLM_FAIL_ACTIONS 里的值，别的值一律当默认（按本地结论照发）。"""
     text = str(value or "").strip().lower()
     if text in LLM_FAIL_ACTIONS:
         return text

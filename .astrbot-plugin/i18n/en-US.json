@@ -66,12 +66,12 @@
       "hint": "Judge violations with an image-capable model; images are uploaded to the provider you pick",
       "fail_action": {
         "description": "When the review cannot run",
-        "hint": "On timeout, error or a model without image support: pass = send the original as is (default, local detection is skipped too); follow local = keep running local detection; blur = cover the whole image and send it; drop = do not send it",
+        "hint": "On timeout, error or a model without image support: follow the local result (default) = leave the decision to local detection and keep running it (still checked when local detection is on); cover the whole image / do not send it / pass the original through (no local detection either)",
         "labels": [
-          "Pass the original",
-          "Follow the local result",
-          "Cover the whole image",
-          "Do not send it"
+          "follow the local result",
+          "cover the whole image and send",
+          "do not send it",
+          "pass the original through"
         ]
       },
       "prompt": {

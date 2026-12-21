@@ -569,7 +569,12 @@ class ImageSendGuard:
         key: str,
         where: str = "",
     ) -> tuple[bool, Any | None]:
-        """模型审查没跑成：按 ``llm.fail_action`` 决定漏过 / 照本地结论 / 整张糊 / 拦下。"""
+        """模型审查没跑成：大模型检测只管自己，默认把决定权交回本地检测。
+
+        ``local``（默认）：返回 ``(False, None)`` 继续走本地检测——本地检测开着就照常审，
+        没开自然放行；大模型失败不替本地做决定。``blur`` / ``drop`` / ``pass`` 是调用方
+        在插件配置里显式选的处理方式。
+        """
         fail_action = reviewer.fail_action
         if not self._review_failed_logged:
             self._review_failed_logged = True
@@ -589,7 +594,7 @@ class ImageSendGuard:
         if fail_action == "pass":
             logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），这张按配置漏过（原图照发）")
             return True, _PASS_ORIGINAL
-        logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），这张按本地检测结论处理")
+        logger.debug(f"[{PLUGIN_NAME}] 模型审查没跑成（{error}），交给本地检测决定")
         return False, None
 
     async def _blur_whole(self, key: str, data: bytes, *, reason: str) -> Any | None:

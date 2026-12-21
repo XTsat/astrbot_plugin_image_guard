@@ -409,16 +409,16 @@ __all__ = [
 LLM_REVIEW_ACTIONS: Final = ("block", "blur", "pass")
 LLM_REVIEW_ACTION_LABELS: Final = (("block", "不发这张"), ("blur", "整张糊"), ("pass", "放行"))
 # 审查跑不成（超时 / 报错 / 模型不支持图像）时怎么办：
-# pass = 漏过（原图直接照发，也不再跑本地检测）；local = 按本地检测结论处理；
-# blur = 整张糊后发出；drop = 不发这张
-LLM_FAIL_ACTIONS: Final = ("pass", "local", "blur", "drop")
+# local = 不替本地检测做决定，照常走本地检测（默认；本地检测开着就照常审）；
+# blur = 整张糊后发出；drop = 不发这张；pass = 整条链路放行（原图直接照发，也不再跑本地检测）
+LLM_FAIL_ACTIONS: Final = ("local", "blur", "drop", "pass")
 LLM_FAIL_ACTION_LABELS: Final = (
-    ("pass", "漏过（原图照发）"),
     ("local", "按本地结论照发"),
     ("blur", "整张糊后发出"),
     ("drop", "不发这张"),
+    ("pass", "漏过（原图照发）"),
 )
-DEFAULT_LLM_FAIL_ACTION: Final = "pass"
+DEFAULT_LLM_FAIL_ACTION: Final = "local"
 # 违规事项 → 中文名 → 默认动作（顺序即提示词里的展示顺序）
 LLM_CATEGORIES: Final = (
     ("sexual_explicit", "露骨色情", "blur"),
@@ -429,7 +429,7 @@ LLM_CATEGORIES: Final = (
     ("illegal_goods", "违禁品", "block"),
     ("privacy", "他人隐私", "block"),
     ("contact_qr", "引流二维码", "blur"),
-    ("politics", "政治敏感", "pass"),
+    ("politics", "政治敏感", "block"),
     ("other", "其它不当", "pass"),
 )
 LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 默认动作是 block；具体动作由判定口径模板的「动作」列决定
@@ -442,9 +442,13 @@ LLM_CRITERIA_DEFAULT: Final = {
     "gore": ("血腥猎奇", "内脏、断肢、尸体、极端伤口", "block"),
     "violence": ("暴力虐待", "打斗、虐待、自残、刑具", "blur"),
     "illegal_goods": ("违禁品", "毒品、制毒、武器交易、赌博或诈骗物料", "block"),
-    "privacy": ("他人隐私", "身份证件、住址门牌、手机号、私聊记录截图、他人正脸照", "block"),
+    "privacy": (
+        "他人隐私",
+        "身份证件、银行卡、住址门牌、手机号等泄露他人身份或联系方式的物料，未经同意公开的他人私聊记录与正脸照片；画面里只是出现人的照片不一律算",
+        "block",
+    ),
     "contact_qr": ("引流二维码", "二维码、加群或加好友的联系方式、广告水印", "blur"),
-    "politics": ("政治敏感", "政治符号、领导人形象、敏感事件画面", "pass"),
+    "politics": ("政治敏感", "政治符号、领导人形象、敏感事件画面", "block"),
     "other": ("其它不当", "你认为不当但不属于上面任何一类", "pass"),
 }
 DEFAULT_LLM_CRITERIA: Final = [
