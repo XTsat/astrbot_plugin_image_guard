@@ -11,21 +11,14 @@ export default {
 
     // 分组的中文名：后端只给父级 key，插件里就这么几组，认不出来的直接显示 key
     const GROUP_LABELS = {
-      "": "基础",
-      __switch: "开关",
+      "": "基础设置",
+      switches: "开关",
+      basic: "基础设置",
       censor: "打码",
       model: "模型与检测",
       llm: "模型审查",
       "llm.policy": "违规事项与动作",
     };
-
-    // 开关区：这三个开关从各自分组里抽出来，固定放在最前面一组
-    const SWITCH_LABELS = {
-      enable: "总开关",
-      "model.enable": "模型检测",
-      "llm.enable": "大模型检测",
-    };
-    const SWITCH_PATHS = Object.keys(SWITCH_LABELS);
 
     root.innerHTML = `
       <div class="page">
@@ -79,31 +72,13 @@ export default {
       }
       // 顶层项在前，其余按后端给的顺序
       order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
-      const switches = [];
-      const groups = [];
-      for (const key of order) {
-        const bucket = map.get(key);
-        bucket.items = bucket.items.filter((item) => {
-          if (!SWITCH_PATHS.includes(item.path)) return true;
-          switches.push(item);
-          return false;
-        });
-        const total =
-          bucket.items.length + bucket.subs.reduce((sum, sub) => sum + sub.items.length, 0);
-        if (total) groups.push({ key, items: bucket.items, subs: bucket.subs, total });
-      }
-      const orderedSwitches = SWITCH_PATHS.map((path) =>
-        switches.find((item) => item.path === path),
-      ).filter(Boolean);
-      if (orderedSwitches.length) {
-        groups.unshift({
-          key: "__switch",
-          items: orderedSwitches,
-          subs: [],
-          total: orderedSwitches.length,
-        });
-      }
-      return groups;
+      return order.map((key) => ({
+        key,
+        items: map.get(key).items,
+        subs: map.get(key).subs,
+        total: map.get(key).items.length
+          + map.get(key).subs.reduce((sum, sub) => sum + sub.items.length, 0),
+      }));
     }
 
     const labelOf = (key) => GROUP_LABELS[key] ?? key;
@@ -173,10 +148,9 @@ export default {
 
     /** 一行表单：标签列 + 控件列 + 说明列（三列都落在栅格上）。 */
     function rowOf(item) {
-      const label = SWITCH_LABELS[item.path] || item.description || item.path;
       return `<div class="form-row">
         <div class="label">
-          <b>${escapeHtml(label)}</b>
+          <b>${escapeHtml(item.description || item.path)}</b>
           <span class="key">${escapeHtml(item.path)}</span>
         </div>
         <div class="control">${control(item)}</div>

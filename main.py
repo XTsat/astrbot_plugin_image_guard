@@ -197,7 +197,7 @@ class ImageGuardPlugin(Star):
 
         if not self.settings.enable:
             logger.info(
-                f"[{PLUGIN_NAME}] 出图审核默认关闭；在插件配置里打开「出图审核」后重载即可生效"
+                f"[{PLUGIN_NAME}] 出图审核默认关闭；在面板「设置 → 开关」里打开「总开关」后重载即可生效"
             )
             return
 
@@ -721,7 +721,7 @@ class ImageGuardPlugin(Star):
         }.get(self.runtime_state, self.runtime_state)
 
         if not self.settings.enable:
-            state_text = "未开启（在插件配置里打开「出图审核」后重载）"
+            state_text = "未开启（在面板「设置 → 开关」里打开「总开关」后重载）"
         elif not self.send_hooks.active:
             state_text = "未接管发送入口，请重载插件并查看日志"
 

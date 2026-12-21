@@ -23,7 +23,7 @@
 
 ### First time you turn it on
 
-It works right after installation and starts **off**, so switch on Image guard (`enable`) in the plugin settings. The first time you enable it, the detection runtime is installed automatically (about 100MB) and the weights are downloaded in the background (default preset `s_int8`, realistic small int8, about 10MB, which handles both photos and anime art); it only takes effect **once that download finishes**, and everything sent before then follows the failure policy (`fail_mode`). Weights live in the `models/` folder of the plugin data directory, and you can also drop your own `.onnx` file there.
+It works right after installation and starts **off**, so switch on the master switch (`switches.enable`) in the Switches group of the plugin settings. The first time you enable it, the detection runtime is installed automatically (about 100MB) and the weights are downloaded in the background (default preset `s_int8`, realistic small int8, about 10MB, which handles both photos and anime art); it only takes effect **once that download finishes**, and everything sent before then follows the failure policy (`basic.fail_mode`). Weights live in the `models/` folder of the plugin data directory, and you can also drop your own `.onnx` file there.
 
 ## Commands
 
@@ -90,24 +90,27 @@ Notes:
 
 Change these on the plugin settings page in the WebUI; they take effect immediately, no restart needed.
 
-There are four blocks below: top-level settings (five loose options that stay ungrouped in the WebUI) plus three groups (censoring, model and detection, model review). Each heading matches a group in the WebUI.
-The panel's Settings page lifts the three switches (master `enable`, Model detection `model.enable`, Model review `llm.enable`) into one Switch group at the very front.
+Configuration is organized into five groups: **Switches / Basic / Censoring / Model and detection / Model review**. Only Switches is expanded by default; the other groups are collapsed — click a group title to expand it.
 
-### Top-level settings
+### Switches (`switches`)
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Image guard · 出图审核 (`enable`) | bool | off | Master switch. Once on, it takes over every image the whole bot sends, including images from other plugins and images the LLM sends on its own |
-| When the check fails · 审核失败时 (`fail_mode`) | string | cover whole image | What to do when detection is unavailable, times out or the image cannot be fetched: cover the whole image and send it (no model needed), drop that image, or send the original |
+| Master switch · 总开关 (`switches.enable`) | bool | off | Once on, it takes over every image the whole bot sends, including images from other plugins and images the LLM sends on its own |
+| Model detection · 模型检测 (`switches.model`) | bool | on | Local NSFW model detection: only detected spots are covered. Turn it off to skip local detection (when you only want the model review) |
+| Model review · 大模型检测 (`switches.llm`) | bool | off | Judge every image with a vision-capable model before sending. **Images are uploaded to the provider you pick** (local or self-hosted models stay on your machine) |
+
+### Basic (`basic`)
 
 <details>
-<summary>Top-level settings (the other 3 options)</summary>
+<summary>Basic (4 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Images per message · 单条消息最多审几张 (`max_images`) | int | 8 | 8 by default, 0 = no limit; images beyond the cap follow the failure policy |
-| Timeout per image · 单张审核超时（秒） (`timeout`) | int | 20 | 20 seconds by default; a timeout follows the failure policy so the send path never hangs |
-| Note when images are dropped · 拦下图后补一句提示 (`notice`) | bool | off | When on, a message with blocked images gains one line: "有 N 张图片未通过审核，已拦下" |
+| When the check fails · 审核失败时 (`basic.fail_mode`) | string | cover whole image | What to do when detection is unavailable, times out or the image cannot be fetched: cover the whole image and send it (no model needed), drop that image, or send the original |
+| Images per message · 单条消息最多审几张 (`basic.max_images`) | int | 8 | 8 by default, 0 = no limit; images beyond the cap follow the failure policy |
+| Timeout per image · 单张审核超时（秒） (`basic.timeout`) | int | 20 | 20 seconds by default; a timeout follows the failure policy so the send path never hangs |
+| Note when images are dropped · 拦下图后补一句提示 (`basic.notice`) | bool | off | When on, a message with blocked images gains one line: "有 N 张图片未通过审核，已拦下" |
 
 </details>
 
@@ -128,11 +131,10 @@ The panel's Settings page lifts the three switches (master `enable`, Model detec
 ### Model and detection (`model`)
 
 <details>
-<summary>Model and detection (5 options)</summary>
+<summary>Model and detection (4 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Model detection · 模型检测 (`model.enable`) | bool | on | Switch for the local NSFW model detection: turn it off to skip local detection (when you only want the model review) |
 | Model preset · 模型档位 (`model.preset`) | string | `s_int8` | Which weights to use. The realistic family (`s_int8`, `s_fp32`, `m_int8`, `m_fp32`, `n_int8`, `n_fp32`) comes first: it carries scene categories such as anus and make_love and works for both photos and anime art; the anime family (`anime_n`, `anime_s`, `anime_seg_n`, `anime_seg_m`) has higher recall on anime art only |
 | Detection threshold · 检测阈值 (`model.threshold`) | float | 0.05 | Confidence floor for calling something nudity; raise it to censor less but miss more, lower it to be more sensitive |
 | Input size · 推理输入尺寸 (`model.imgsz`) | int | 960 | Size the image is scaled to before inference; larger is slower and finer, and the default 960 gives the tightest boxes on explicit art |
@@ -142,9 +144,10 @@ The panel's Settings page lifts the three switches (master `enable`, Model detec
 
 ### Model review (`llm`)
 
+The model review switch lives in the Switches group (`switches.llm`); these are its settings.
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Model review · 模型审查 (`llm.enable`) | bool | off | Judge every image with a vision-capable model before sending. **Images are uploaded to the provider you pick** (local or self-hosted models stay on your machine) |
 | Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image, picked from the providers you have configured (empty means the current session model). It must accept images — a text-only model fails immediately |
 
 <details>
@@ -185,7 +188,7 @@ When several categories match, the strictest action wins: do not send > cover wh
 - **Streaming replies are out of scope**: each streamed chunk is sent directly by the platform adapter, bypassing the send entry points; whether it is checked depends on that adapter's streaming implementation (the panel's Channels tab lists the actual behaviour). Turn off streaming replies (`provider_settings.streaming_response`) if you do not want that gap
 - **Images only**: video, voice and files are not covered
 - **The whole bot gets a little slower**: every outgoing image goes through the model, roughly 0.5–1 second each on CPU (about 0.5 second for a typical screenshot in our tests), so messages with many images are processed in a queue
-- **A failed check follows the fallback policy**: the whole image is covered and sent by default, never silently passed; switch the failure policy (`fail_mode`) to drop the image or send the original instead
+- **A failed check follows the fallback policy**: the whole image is covered and sent by default, never silently passed; switch the failure policy (`basic.fail_mode`) to drop the image or send the original instead
 - **Model review sends images out**: enabling it sends images to the provider you choose (unless it is local or self-hosted) and costs money per call; one image takes about 2 seconds, far slower than local detection, so messages with many images get noticeably slower
 - **Models misjudge**: violation calls are subjective — a normal image may be blocked and a mild violation may slip through; try a few real images in the panel's Test tab before enabling it for real traffic
 - **Only ONNX weights are supported**: the default `s_int8` (realistic family, about 10MB) is the general-purpose choice for both photos and anime art; when your traffic is purely anime or doujin art, switch to an anime preset (`anime_n` etc.) for higher recall and a smaller file

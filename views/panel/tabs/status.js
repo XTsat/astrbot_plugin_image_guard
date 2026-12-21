@@ -224,19 +224,19 @@ export default {
       const currentLlmEnable = llmInfo.enabled;
 
       el("sGuardControls").innerHTML = [
-        controlRow("出图审核", "enable", boolControl("enable", guard.enabled)),
-        controlRow("审核失败时", "fail_mode", selectControl("fail_mode", guard.fail_mode)),
+        controlRow("总开关", "switches.enable", boolControl("switches.enable", guard.enabled)),
+        controlRow("审核失败时", "basic.fail_mode", selectControl("basic.fail_mode", guard.fail_mode)),
       ].join("");
 
       el("sModelControls").innerHTML = [
-        controlRow("模型检测", "model.enable", boolControl("model.enable", Boolean(model.enabled))),
+        controlRow("模型检测", "switches.model", boolControl("switches.model", Boolean(model.enabled))),
         controlRow("模型档位", "model.preset", presetControl(model.preset)),
         controlRow("检测阈值", "model.threshold", numberControl("model.threshold", model.threshold)),
         controlRow("输入尺寸", "model.imgsz", numberControl("model.imgsz", model.imgsz)),
       ].join("");
 
       el("sLlmControls").innerHTML = [
-        controlRow("模型审查", "llm.enable", boolControl("llm.enable", currentLlmEnable)),
+        controlRow("大模型检测", "switches.llm", boolControl("switches.llm", currentLlmEnable)),
         controlRow("用哪个提供商", "llm.provider_id", selectControl("llm.provider_id", llmInfo.provider_id)),
         controlRow("审查失败时", "llm.fail_action", selectControl("llm.fail_action", llmInfo.fail_action)),
       ].join("");
@@ -249,9 +249,9 @@ export default {
       ].join("");
 
       el("sSendGuardControls").innerHTML = [
-        controlRow("单张超时（秒）", "timeout", numberControl("timeout", sendGuard.timeout)),
-        controlRow("单条最多审（张）", "max_images", numberControl("max_images", sendGuard.max_images)),
-        controlRow("拦下后补提示", "notice", boolControl("notice", sendGuard.notice)),
+        controlRow("单张超时（秒）", "basic.timeout", numberControl("basic.timeout", sendGuard.timeout)),
+        controlRow("单条最多审（张）", "basic.max_images", numberControl("basic.max_images", sendGuard.max_images)),
+        controlRow("拦下后补提示", "basic.notice", boolControl("basic.notice", sendGuard.notice)),
       ].join("");
 
       renderPolicy(llmInfo);
@@ -394,7 +394,7 @@ export default {
       applySchema(data);
     }
 
-    /** describe 的缓存要跟着配置走：改完 llm.enable 之后这里必须看到新值。 */
+    /** describe 的缓存要跟着配置走：改完 switches.llm 之后这里必须看到新值。 */
     async function reloadMeta() {
       ctx.shared.describe = null;
       try {
@@ -408,7 +408,7 @@ export default {
     // ---- 渲染（只刷只读部分） ----
 
     function failModeLabel(value) {
-      const entry = entryOf("fail_mode");
+      const entry = entryOf("basic.fail_mode");
       const options = (entry && entry.options) || [];
       const labels = (entry && entry.labels) || [];
       const index = options.findIndex((item) => String(item) === String(value));
@@ -611,10 +611,10 @@ export default {
 
     el("sRefresh").addEventListener("click", () => refresh(true));
     el("sEnableNow").addEventListener("click", () => {
-      const box = root.querySelector('input[data-path="enable"]');
+      const box = root.querySelector('input[data-path="switches.enable"]');
       if (box && !box.checked) {
         box.checked = true;
-        saveValue("enable", true);
+        saveValue("switches.enable", true);
       }
     });
     el("sAuto").addEventListener("click", () => {

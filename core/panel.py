@@ -616,7 +616,7 @@ class PanelService:
     async def review(self, image_id: Any) -> dict[str, Any]:
         """对一张暂存图跑一次模型审查，并给出「按当前策略会怎么处理」。
 
-        面板是测试工具：``llm.enable=false`` 也允许试跑（页面要能在打开开关前先验模型能不能
+        面板是测试工具：``switches.llm=false`` 也允许试跑（页面要能在打开开关前先验模型能不能
         看图）；只有**一个 provider 都拿不到**时才 ``skipped=true``，因为那种情况下不是「策略
         关着」而是「根本没法审」。审查失败（超时/报错/解析不出来）按 ``llm.fail_action``
         换算成面板要展示的动作，``local`` 显示为 ``pass``（照本地结论走）。

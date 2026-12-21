@@ -55,6 +55,12 @@ def _as_mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _first(mapping: Mapping[str, Any], key: str, fallback: Any) -> Any:
+    """取映射里的值；键不存在或值为 None 时退回 fallback（兼容旧版扁平配置）。"""
+    value = mapping.get(key)
+    return fallback if value is None else value
+
+
 def _as_bool(value: Any, default: bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -154,28 +160,37 @@ class Settings:
     def from_config(cls, config: Mapping[str, Any] | None) -> "Settings":
         """把 AstrBotConfig（或普通 dict）收敛成 Settings；任何脏值都退回默认值。"""
         raw = _as_mapping(config)
+        switches = _as_mapping(raw.get("switches"))
+        basic = _as_mapping(raw.get("basic"))
         censor = _as_mapping(raw.get("censor"))
         model = _as_mapping(raw.get("model"))
         llm = _as_mapping(raw.get("llm"))
 
         settings = cls(
-            enable=_as_bool(raw.get("enable"), DEFAULT_SEND_GUARD_ENABLED),
+            enable=_as_bool(
+                switches.get("enable"),
+                _as_bool(raw.get("enable"), DEFAULT_SEND_GUARD_ENABLED),
+            ),
             fail_mode=_as_choice(
-                raw.get("fail_mode"), SEND_GUARD_FAIL_MODES, DEFAULT_SEND_GUARD_FAIL_MODE
+                _first(basic, "fail_mode", raw.get("fail_mode")),
+                SEND_GUARD_FAIL_MODES,
+                DEFAULT_SEND_GUARD_FAIL_MODE,
             ),
             max_images=_as_int(
-                raw.get("max_images"),
+                _first(basic, "max_images", raw.get("max_images")),
                 DEFAULT_SEND_GUARD_MAX_IMAGES,
                 low=0,
                 high=SEND_GUARD_MAX_IMAGES_LIMIT,
             ),
             timeout=_as_int(
-                raw.get("timeout"),
+                _first(basic, "timeout", raw.get("timeout")),
                 DEFAULT_SEND_GUARD_TIMEOUT,
                 low=SEND_GUARD_TIMEOUT_RANGE[0],
                 high=SEND_GUARD_TIMEOUT_RANGE[1],
             ),
-            notice=_as_bool(raw.get("notice"), DEFAULT_SEND_GUARD_NOTICE),
+            notice=_as_bool(
+                _first(basic, "notice", raw.get("notice")), DEFAULT_SEND_GUARD_NOTICE
+            ),
             censor_style=_as_choice(
                 censor.get("style"), CENSOR_STYLES, DEFAULT_CENSOR_STYLE
             ),
@@ -212,8 +227,13 @@ class Settings:
             model_auto_download=_as_bool(
                 model.get("auto_download"), DEFAULT_NSFW_AUTO_DOWNLOAD
             ),
-            model_enable=_as_bool(model.get("enable"), DEFAULT_MODEL_ENABLED),
-            llm_enable=_as_bool(llm.get("enable"), False),
+            model_enable=_as_bool(
+                switches.get("model"),
+                _as_bool(model.get("enable"), DEFAULT_MODEL_ENABLED),
+            ),
+            llm_enable=_as_bool(
+                switches.get("llm"), _as_bool(llm.get("enable"), False)
+            ),
             llm_provider_id=str(llm.get("provider_id") or "").strip(),
             llm_model=str(llm.get("model") or "").strip(),
             llm_timeout=_as_int(
