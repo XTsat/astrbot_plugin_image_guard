@@ -2,7 +2,7 @@ name: astrbot_plugin_image_guard
 display_name: 出图审核
 desc: 所有要发出的图片先做本地 NSFW 检测再发：只糊检出的裸露部位，检测跑不起来时按兜底策略处理，绝不静默放行
 short_desc: 出图先本地检测，只糊检出部位，检测不可用不静默放行
-version: v0.2.1
+version: v0.2.2
 author: XTsat
 repo: https://github.com/XTsat/astrbot_plugin_image_guard
 astrbot_version: ">=4.30.4"
