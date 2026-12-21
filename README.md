@@ -119,7 +119,7 @@ await service.review("/path/to/image.jpg")            # 只跑模型审查
 | 打码样式（`censor.style`） | string | 马赛克 | 检出位置怎么糊：马赛克、高斯模糊、黑条 |
 | 马赛克块大小（`censor.block`） | int | 14 | 马赛克单块像素数，越大越糊 |
 | 打码框外扩像素（`censor.padding`） | int | 12 | 检出框往外扩几像素再糊，宁可多糊一点也别糊漏边缘 |
-| 整张打码的面积阈值（`censor.full_area`） | float | 0.3 | 检出范围合计盖住整图超过这个比例就整张糊；0 = 关掉这条兜底 |
+| 整张打码的面积阈值（`censor.full_area`） | float | 0.45 | 检出范围合计盖住整图超过这个比例就整张糊；0 = 关掉这条兜底 |
 
 </details>
 
@@ -131,7 +131,7 @@ await service.review("/path/to/image.jpg")            # 只跑模型审查
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
 | 模型档位（`model.preset`） | string | `s_int8` | 用哪份权重，下拉里直接选。写实族（`s_int8` / `s_fp32` / `m_int8` / `m_fp32` / `n_int8` / `n_fp32`）排在前面：带 anus / make_love 这类场景类别，真人图和二次元图都能用；二次元族（`anime_n` / `anime_s` / `anime_seg_n` / `anime_seg_m`）只对二次元图召回更高。选中的档位没装权重时按「审核失败时」处理 |
-| 检测阈值（`model.threshold`） | float | 0.03 | 判定为裸露部位的置信度下限，调高更保守（糊得更少、漏得更多），调低更敏感 |
+| 检测阈值（`model.threshold`） | float | 0.05 | 判定为裸露部位的置信度下限，调高更保守（糊得更少、漏得更多），调低更敏感 |
 | 推理输入尺寸（`model.imgsz`） | int | 960 | 送进模型前缩到多大，越大越慢也越细；默认 960 在露骨画面上框最贴边 |
 | 缺失时自动下载权重（`model.auto_download`） | bool | 开启 | 缺权重时自动下载；关掉就只能自己把 `.onnx` 放进 `models/` |
 

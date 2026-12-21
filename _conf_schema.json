@@ -37,7 +37,7 @@
                 "slider": {"min": 4, "max": 48, "step": 2}},
       "padding": {"type": "int", "description": "打码框外扩像素", "default": 12,
                   "slider": {"min": 0, "max": 64, "step": 2}},
-      "full_area": {"type": "float", "description": "整张打码的面积阈值", "default": 0.3,
+      "full_area": {"type": "float", "description": "整张打码的面积阈值", "default": 0.45,
                     "slider": {"min": 0.0, "max": 1.0, "step": 0.05}}
     }
   },
@@ -58,7 +58,7 @@
                             "二次元 · small（约 45MB）",
                             "二次元分割 · nano（原生 640，约 6MB，最快）",
                             "二次元分割 · medium（原生 1280，约 48MB，更准更慢）"]},
-      "threshold": {"type": "float", "description": "检测阈值", "default": 0.03,
+      "threshold": {"type": "float", "description": "检测阈值", "default": 0.05,
                     "slider": {"min": 0.01, "max": 0.3, "step": 0.01}},
       "imgsz": {"type": "int", "description": "推理输入尺寸", "default": 960,
                 "slider": {"min": 320, "max": 1600, "step": 32}},

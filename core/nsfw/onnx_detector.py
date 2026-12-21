@@ -38,7 +38,7 @@ from ...domain.constants import (
     PLUGIN_NAME,
 )
 from .coverage import union_coverage
-from .detector import Detection, NsfwScore, is_nsfw_label
+from .detector import Detection, NsfwScore, drop_weak_large_boxes, is_nsfw_label
 from .weights import ModelWeights
 
 # NMS 的 IoU 门限与单图保留上限，与模型训练时的默认后处理一致
@@ -169,11 +169,18 @@ class OnnxDetector:
         if not detections:
             return NsfwScore.empty()
 
-        coverage = union_coverage([item.box for item in detections], *size)
+        # 低置信大框先在打分前丢掉：否则它们会把覆盖率顶到整张打码阈值，
+        # 让表情包 / 截图这类正常图被整张糊（见 drop_weak_large_boxes 的说明）。
+        width, height = size
+        kept = drop_weak_large_boxes(detections, width, height)
+        if not kept:
+            return NsfwScore.empty()
+
+        coverage = union_coverage([item.box for item in kept], *size)
         return NsfwScore(
             value=round(coverage * 100, 1),
             coverage=coverage,
-            detections=tuple(detections),
+            detections=tuple(kept),
         )
 
     # ---- 预处理 / 后处理（可单测） ----

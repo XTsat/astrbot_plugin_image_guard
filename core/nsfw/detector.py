@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -19,6 +20,8 @@ from astrbot.api import logger
 from ...domain.constants import (
     DEFAULT_NSFW_IMGSZ,
     DEFAULT_NSFW_THRESHOLD,
+    LARGE_BOX_AREA_RATIO,
+    LARGE_BOX_MIN_CONFIDENCE,
     NSFW_BOX_KEYWORDS,
     NSFW_IGNORED_KEYWORDS,
     PLUGIN_NAME,
@@ -156,11 +159,54 @@ def is_nsfw_label(label: str) -> bool:
     return any(keyword in lowered for keyword in NSFW_BOX_KEYWORDS)
 
 
+def drop_weak_large_boxes(
+    detections: Sequence[Detection],
+    width: int,
+    height: int,
+    *,
+    area_ratio: float = LARGE_BOX_AREA_RATIO,
+    min_confidence: float = LARGE_BOX_MIN_CONFIDENCE,
+) -> list[Detection]:
+    """丢掉「框很大但置信度很低」的检出——它们是整张误糊的主要来源。
+
+    模型在表情包、文字截图、纯色画面上常把整块区域当成露骨场景，吐出占半张图的大框，
+    置信度却只有 0.03-0.1。这种框一进 :func:`~core.nsfw.coverage.union_coverage` 就能
+    轻松把覆盖率顶到整张打码阈值以上，于是一张正常图被整张糊掉。
+
+    真正的露骨部位通常是一两个较小的框；所以这里只对大框收紧：面积占比达到 ``area_ratio``
+    且置信度低于 ``min_confidence`` 的框丢弃，其余（小框、以及高置信的大框）原样保留。
+    小框不设置信度门槛，仍按检测阈值处理，因此不会漏掉低置信度的真实露骨部位。
+
+    Args:
+        detections: 一次推理的检出结果。
+        width: 原图宽。
+        height: 原图高。
+        area_ratio: 多大的框算「大框」，取框面积占整图的比例；``<= 0`` 关闭这条过滤。
+        min_confidence: 大框要留下的最低置信度。
+
+    Returns:
+        list[Detection]: 过滤后的检出，顺序保持不变。
+    """
+    if area_ratio <= 0 or width <= 0 or height <= 0:
+        return list(detections)
+
+    total = float(width) * float(height)
+    kept: list[Detection] = []
+    for item in detections:
+        x1, y1, x2, y2 = item.box
+        ratio = max(0.0, x2 - x1) * max(0.0, y2 - y1) / total
+        if ratio >= area_ratio and item.confidence < min_confidence:
+            continue
+        kept.append(item)
+    return kept
+
+
 __all__ = [
     "Detection",
     "Detector",
     "NsfwScore",
     "NullDetector",
     "create_detector",
+    "drop_weak_large_boxes",
     "is_nsfw_label",
 ]

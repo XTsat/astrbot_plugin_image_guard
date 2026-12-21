@@ -119,7 +119,7 @@ There are four blocks below: top-level settings (five loose options that stay un
 | Censor style · 打码样式 (`censor.style`) | string | mosaic | How detected areas are covered: mosaic, gaussian blur or black bars |
 | Mosaic block size · 马赛克块大小 (`censor.block`) | int | 14 | Mosaic block size in pixels; larger means heavier censoring |
 | Box padding · 打码框外扩像素 (`censor.padding`) | int | 12 | Pixels added around each detected box, so edges are not left half-visible |
-| Full-image area threshold · 整张打码的面积阈值 (`censor.full_area`) | float | 0.3 | When the detected areas cover more than this share of the image, the whole image is covered; 0 disables that fallback |
+| Full-image area threshold · 整张打码的面积阈值 (`censor.full_area`) | float | 0.45 | When the detected areas cover more than this share of the image, the whole image is covered; 0 disables that fallback |
 
 </details>
 
@@ -131,7 +131,7 @@ There are four blocks below: top-level settings (five loose options that stay un
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | Model preset · 模型档位 (`model.preset`) | string | `s_int8` | Which weights to use. The realistic family (`s_int8`, `s_fp32`, `m_int8`, `m_fp32`, `n_int8`, `n_fp32`) comes first: it carries scene categories such as anus and make_love and works for both photos and anime art; the anime family (`anime_n`, `anime_s`, `anime_seg_n`, `anime_seg_m`) has higher recall on anime art only |
-| Detection threshold · 检测阈值 (`model.threshold`) | float | 0.03 | Confidence floor for calling something nudity; raise it to censor less but miss more, lower it to be more sensitive |
+| Detection threshold · 检测阈值 (`model.threshold`) | float | 0.05 | Confidence floor for calling something nudity; raise it to censor less but miss more, lower it to be more sensitive |
 | Input size · 推理输入尺寸 (`model.imgsz`) | int | 960 | Size the image is scaled to before inference; larger is slower and finer, and the default 960 gives the tightest boxes on explicit art |
 | Auto-download weights · 缺失时自动下载权重 (`model.auto_download`) | bool | on | Download missing weights automatically; turn it off and you must place the `.onnx` file in `models/` yourself |
 

@@ -42,7 +42,7 @@ DEFAULT_CENSOR_STYLE: Final = "mosaic"
 DEFAULT_CENSOR_BLOCK: Final = 14
 DEFAULT_CENSOR_PADDING: Final = 12
 # 检出并集覆盖整图达到该比例就整张打码；0 = 关闭这条兜底
-DEFAULT_FULL_CENSOR_AREA: Final = 0.3
+DEFAULT_FULL_CENSOR_AREA: Final = 0.45
 # 单张图最多糊多少个框：模型在噪声图上可能吐上百个重叠框
 MAX_CENSOR_BOXES: Final = 64
 CENSOR_BLOCK_RANGE: Final = (4, 48)
@@ -301,10 +301,20 @@ NSFW_BOX_KEYWORDS: Final = ("make_love", "penis", "vagina", "anus", "nipple", "p
 # 把脸糊掉既没必要也会顺带糊掉周围的部位；pubic hair 的框常覆盖整片胯部。
 NSFW_IGNORED_KEYWORDS: Final = ("face", "pubic hair")
 
-# 实测：露骨画面的置信度常见 0.02-0.2，漫画页里强信号能到 0.5-0.8；
-# 0.03 比 0.05 多捞到约 15% 的图，再低就只剩噪声了。
-DEFAULT_NSFW_THRESHOLD: Final = 0.03
+# 实测：露骨画面的置信度常见 0.02-0.2，漫画页里强信号能到 0.5-0.8。
+# 0.05 是在 0.03 基础上小幅放宽的折中值：只抬高一点压掉最弱的噪声框，仍保留对低置信度
+# 真实露骨部位的召回（别为了消误报把阈值抬到 0.1 以上，那样容易漏拦）。
+# 表情包 / 截图上的整张误糊主要由下面的「大框要更高置信度」处理，不靠抬阈值。
+DEFAULT_NSFW_THRESHOLD: Final = 0.05
 NSFW_THRESHOLD_RANGE: Final = (0.01, 0.3)
+
+# 大框要更高置信度才算数：模型在表情包 / 文字截图上常把整块画面当成「露骨场景」吐一个大框，
+# 置信度往往只有 0.03-0.1。框占到整图这个比例以上时，置信度不到 LARGE_BOX_MIN_CONFIDENCE
+# 就直接丢弃，免得一个低置信大框把整张正常图糊掉。
+# 关键：只对大框收紧，小框永远按 threshold（0.03）处理——真正的露骨部位通常是一两个小框，
+# 不会被这条误伤，所以召回不受影响。
+LARGE_BOX_AREA_RATIO: Final = 0.15
+LARGE_BOX_MIN_CONFIDENCE: Final = 0.20
 
 # 推理输入尺寸：默认 640 时模型常在露骨图上吐一个「覆盖整幅」的粗框，
 # 960 下变成几处正常的小框（整张糊 → 局部糊）。1280 反而掉召回。
@@ -358,6 +368,8 @@ __all__ = [
     "DEFAULT_SEND_GUARD_NOTICE",
     "DEFAULT_SEND_GUARD_TIMEOUT",
     "IMAGE_MAX_BYTES",
+    "LARGE_BOX_AREA_RATIO",
+    "LARGE_BOX_MIN_CONFIDENCE",
     "LLM_BLOCKING_CATEGORY",
     "LLM_CACHE_SIZE",
     "LLM_CATEGORIES",
