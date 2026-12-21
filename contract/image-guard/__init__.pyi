@@ -170,6 +170,8 @@ class ImageGuardService(Protocol):
         Returns:
             ModerateResult: ``action`` 为 ``pass``（原图照发，``path`` 是传入的 image 引用）/
             ``censor``（已打码，``path`` 是产物路径）/ ``block``（不要发，``path`` 为空串）。
+            ``pass`` 的原图与 ``censor`` 的产物会登记为已审核：交给发送链路时不会再被
+            出图审核重复处理。
         """
         ...
 

@@ -126,6 +126,8 @@ class ImageGuardServiceImpl(ImageGuardService):
         detector_getter: 取当前检测器；未就绪时是 ``NullDetector``（``model_path`` 为 None）。
         reviewer: 模型审查对象（与发送链路共用同一套缓存与策略）。
         temp_root: 插件数据目录的 ``temp/`` 根；产物写在 ``temp/service/`` 下。
+        trust: 登记「已审核」的回调（传路径或 sha256）；``moderate`` 的结论会登记进去，
+            调用方把结果图交给发送链路时不再重复审核（出图审核总开关同时开着时）。
     """
 
     def __init__(
@@ -135,11 +137,13 @@ class ImageGuardServiceImpl(ImageGuardService):
         detector_getter: Callable[[], Detector],
         reviewer: LLMReviewer,
         temp_root: Path,
+        trust: Callable[[str], None] | None = None,
     ) -> None:
         self._settings_getter = settings_getter
         self._detector_getter = detector_getter
         self._reviewer = reviewer
         self._dir = Path(temp_root) / "service"
+        self._trust = trust
 
     # ---- 公共工具 ----
 
@@ -443,6 +447,30 @@ class ImageGuardServiceImpl(ImageGuardService):
         full_area: float | None = None,
         threshold: float | None = None,
     ) -> ModerateResult:
+        """审核 + 按检出打码：与出图审核发送链路同一套判定（契约见 service_protocol）。"""
+        result = await self._moderate_impl(
+            image,
+            use_llm=use_llm,
+            style=style,
+            block=block,
+            padding=padding,
+            full_area=full_area,
+            threshold=threshold,
+        )
+        await self._remember_moderated(result)
+        return result
+
+    async def _moderate_impl(
+        self,
+        image: str,
+        *,
+        use_llm: bool = True,
+        style: str | None = None,
+        block: int | None = None,
+        padding: int | None = None,
+        full_area: float | None = None,
+        threshold: float | None = None,
+    ) -> ModerateResult:
         started = time.perf_counter()
         settings = self._settings()
 
@@ -618,6 +646,29 @@ class ImageGuardServiceImpl(ImageGuardService):
             )
         finally:
             source.unlink(missing_ok=True)
+
+    async def _remember_moderated(self, result: ModerateResult) -> None:
+        """把 ``moderate`` 的结论登记成「已审核」。
+
+        调用方把 ``moderate`` 给的原图（``pass``）或打码产物（``censor``）交给发送链路时，
+        出图审核的发送入口会直接放行，不再审第二遍——不然同一张图要跑两轮检测 / 模型审查。
+        """
+        trust = self._trust
+        if trust is None:
+            return
+        if str(result.get("action") or "") not in ("pass", "censor"):
+            return
+        path = str(result.get("path") or "").strip()
+        if not path:
+            return
+        trust(path)
+        try:
+            data = await resolve_image_bytes(path, timeout=float(self._settings().timeout))
+        except Exception as exc:  # 登记不了不影响本次结果
+            logger.debug(f"[{PLUGIN_NAME}] 服务结果登记已审核时读图失败: {exc}")
+            return
+        if data:
+            trust(hashlib.sha256(data).hexdigest())
 
 
 __all__ = ["ImageGuardServiceImpl"]

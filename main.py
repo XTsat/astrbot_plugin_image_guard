@@ -120,6 +120,7 @@ class ImageGuardPlugin(Star):
             detector_getter=lambda: self.detector,
             reviewer=self.reviewer,
             temp_root=self.temp_root,
+            trust=self.send_guard.mark_trusted,
         )
 
     async def _resolve_review_provider(self, provider_id: str | None = None) -> Any | None:

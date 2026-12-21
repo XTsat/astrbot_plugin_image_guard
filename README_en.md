@@ -84,6 +84,7 @@ Notes:
 - `image` accepts a local path, `file://`, `http(s)://` or `base64://<base64>`; all arguments and results are plain serializable types
 - censoring works on a copy and never touches the original; products live under the plugin data directory's `temp/` and expire automatically
 - when `ok` is `false`, check `error`; `moderate` still returns a deterministic action following the plugin's failure policy, never a silent pass
+- `moderate` results are recorded as already reviewed: hand the `pass` original or the `censor` product to the send path and the send guard will not review it again even when the global switch is on (the other three methods are building blocks and are not recorded)
 
 ## Configuration
 

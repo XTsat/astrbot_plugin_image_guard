@@ -304,15 +304,21 @@ class ImageSendGuard:
         )
 
     def mark_trusted(self, path: Path | str | None) -> None:
-        """登记「这张图已经有审核结论」，别的地方（其它插件）已知处理过时调用。"""
+        """登记「这张图已经有审核结论」，别的地方（其它插件）已知处理过时调用。
+
+        传图片路径或内容哈希（sha256 十六进制）都行：路径会同时登记原样与绝对路径两种写法，
+        哈希原样登记（发送链路读图后用它跳过重复审核）。
+        """
         if not path:
             return
-        text = str(path)
-        try:
-            text = str(Path(text).resolve(strict=False))
-        except OSError:
-            pass
+        text = str(path).strip()
+        if not text:
+            return
         self._trusted.add(text)
+        try:
+            self._trusted.add(str(Path(text).resolve(strict=False)))
+        except (OSError, ValueError):
+            pass
         if len(self._trusted) > SEND_GUARD_TRUSTED_LIMIT:
             self._trusted.clear()
 
