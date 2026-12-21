@@ -48,7 +48,7 @@ from .domain.errors import PanelError
 
 PLUGIN_AUTHOR = "XTsat"
 PLUGIN_DESC = "让机器人发出的每一张图片都先过本地 NSFW 检测，只糊检出部位再发；检测不可用时不静默放行"
-PLUGIN_VERSION = "v0.2.0"
+PLUGIN_VERSION = "v0.2.1"
 PLUGIN_REPO = "https://github.com/XTsat/astrbot_plugin_image_guard"
 
 
