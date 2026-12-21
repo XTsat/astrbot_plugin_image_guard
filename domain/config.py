@@ -25,6 +25,7 @@ from .constants import (
     DEFAULT_LLM_MAX_IMAGES,
     DEFAULT_LLM_NOTICE,
     DEFAULT_LLM_TIMEOUT,
+    DEFAULT_MODEL_ENABLED,
     DEFAULT_NSFW_AUTO_DOWNLOAD,
     DEFAULT_NSFW_IMGSZ,
     DEFAULT_NSFW_MODEL_PRESET,
@@ -135,6 +136,7 @@ class Settings:
     model_threshold: float = DEFAULT_NSFW_THRESHOLD
     model_imgsz: int = DEFAULT_NSFW_IMGSZ
     model_auto_download: bool = DEFAULT_NSFW_AUTO_DOWNLOAD
+    model_enable: bool = DEFAULT_MODEL_ENABLED
     # ---- 模型审查（第二道闸：把整张图交给能看图的模型判断违规事项）----
     llm_enable: bool = False
     llm_provider_id: str = ""
@@ -210,6 +212,7 @@ class Settings:
             model_auto_download=_as_bool(
                 model.get("auto_download"), DEFAULT_NSFW_AUTO_DOWNLOAD
             ),
+            model_enable=_as_bool(model.get("enable"), DEFAULT_MODEL_ENABLED),
             llm_enable=_as_bool(llm.get("enable"), False),
             llm_provider_id=str(llm.get("provider_id") or "").strip(),
             llm_model=str(llm.get("model") or "").strip(),
@@ -257,6 +260,7 @@ class Settings:
             self.model_threshold,
             self.model_imgsz,
             self.model_auto_download,
+            self.model_enable,
             self.llm_enable,
             self.llm_provider_id,
             self.llm_model,

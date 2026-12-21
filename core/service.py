@@ -578,6 +578,12 @@ class ImageGuardServiceImpl(ImageGuardService):
                         return result(error=error or "模型审查判违规，但整张打码失败", review=review_result)
                     # action == "pass"：继续走本地检测
 
+            if not settings.model_enable:
+                # 本地模型检测开关关了：大模型检测放行（或没开）就是放行
+                return result(
+                    ok=True, action="pass", path=str(image), review=review_result
+                )
+
             # ---- 第二道闸：本地检测 + 按检出打码 ----
             score, error = await self._analyze(source, conf)
             if score is None:

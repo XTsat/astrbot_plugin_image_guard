@@ -133,7 +133,11 @@
     },
     "model": {
       "description": "Model and detection",
-      "hint": "Which weights to use, plus the detection threshold and inference size"
+      "hint": "Which weights to use, plus the detection threshold and inference size",
+      "enable": {
+        "description": "Model detection",
+        "hint": "Local NSFW model detection: only the detected spots are covered. Turn it off to skip local detection (when you only want the model review)."
+      }
     },
     "censor": {
       "description": "Censoring",

@@ -216,6 +216,7 @@ class ImageSendGuard:
         temp_root: Path,
         *,
         enabled: bool = False,
+        model_enabled: bool = True,
         fail_mode: str = DEFAULT_SEND_GUARD_FAIL_MODE,
         max_images: int = DEFAULT_SEND_GUARD_MAX_IMAGES,
         timeout: int = DEFAULT_SEND_GUARD_TIMEOUT,
@@ -229,6 +230,7 @@ class ImageSendGuard:
         self._detector = detector
         self._dir = Path(temp_root) / "guard"
         self._enabled = enabled
+        self._model_enabled = bool(model_enabled)
         self._fail_mode = fail_mode if fail_mode in SEND_GUARD_FAIL_MODES else DEFAULT_SEND_GUARD_FAIL_MODE
         self._max_images = max(0, int(max_images))
         self._timeout = max(1, int(timeout))
@@ -283,6 +285,7 @@ class ImageSendGuard:
             settings: 已经过 :meth:`Settings.from_config` 收敛的配置快照。
         """
         self._enabled = bool(settings.enable)
+        self._model_enabled = bool(settings.model_enable)
         self._fail_mode = (
             settings.fail_mode
             if settings.fail_mode in SEND_GUARD_FAIL_MODES
@@ -637,6 +640,9 @@ class ImageSendGuard:
                 return _Cached(failed=True)
 
     def _guard_sync(self, key: str, data: bytes) -> _Cached:
+        if not self._model_enabled:
+            # 本地模型检测开关关了：交给「大模型检测」的结论（没有就原图通过）
+            return _Cached()
         if self._detector.model_path is None:
             return _Cached(failed=True)
 

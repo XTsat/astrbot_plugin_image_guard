@@ -229,6 +229,7 @@ export default {
       ].join("");
 
       el("sModelControls").innerHTML = [
+        controlRow("模型检测", "model.enable", boolControl("model.enable", Boolean(model.enabled))),
         controlRow("模型档位", "model.preset", presetControl(model.preset)),
         controlRow("检测阈值", "model.threshold", numberControl("model.threshold", model.threshold)),
         controlRow("输入尺寸", "model.imgsz", numberControl("model.imgsz", model.imgsz)),

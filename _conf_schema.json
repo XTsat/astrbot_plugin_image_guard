@@ -44,6 +44,8 @@
   "model": {
     "type": "object", "description": "模型与检测",
     "items": {
+      "enable": {"type": "bool", "description": "模型检测", "default": true,
+                 "hint": "本地 NSFW 模型检测：只糊检出的部位。关掉后不走本地检测（只想用大模型检测时关它）"},
       "preset": {"type": "string", "description": "模型档位", "default": "s_int8",
                  "hint": "面板「检测权重」页可把任一档下载到本地；选中的档位没装权重时会按「审核失败时」的策略处理",
                  "options": ["s_int8", "s_fp32", "m_int8", "m_fp32", "n_int8", "n_fp32",

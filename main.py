@@ -78,6 +78,7 @@ class ImageGuardPlugin(Star):
             self.detector,
             self.temp_root,
             enabled=self.settings.enable,
+            model_enabled=self.settings.model_enable,
             fail_mode=self.settings.fail_mode,
             max_images=self.settings.max_images,
             timeout=self.settings.timeout,
@@ -726,7 +727,9 @@ class ImageGuardPlugin(Star):
 
         lines = [
             f"🛡️ {PLUGIN_DISPLAY_NAME}",
-            f"审核：{'开' if self.settings.enable else '关'}｜接管入口：{self.send_hooks.wrapped_count}",
+            f"审核：{'开' if self.settings.enable else '关'}｜"
+            f"模型检测：{'开' if self.settings.model_enable else '关'}｜"
+            f"接管入口：{self.send_hooks.wrapped_count}",
             f"运行时：{state_text}",
             f"失败策略：{self.settings.fail_mode}",
             f"模型档位：{preset_text}",
@@ -750,7 +753,7 @@ class ImageGuardPlugin(Star):
         ]
         if not self.settings.llm_enable:
             lines.append(
-                "提示：要开模型审查，在插件配置的「模型审查」里打开总开关，"
+                "提示：要开大模型检测，在面板「设置 → 开关」里打开「大模型检测」，"
                 "并选一个支持图像输入的提供商（图片会上传给它）"
             )
         if not onnxruntime_installed():

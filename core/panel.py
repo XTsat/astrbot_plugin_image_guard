@@ -230,6 +230,7 @@ class PanelService:
                 "stats": guard["stats"],
             },
             "model": {
+                "enabled": settings.model_enable,
                 "preset": preset,
                 "threshold": settings.model_threshold,
                 "imgsz": settings.model_imgsz,
@@ -986,6 +987,7 @@ class PanelService:
             },
             "guard": guard,
             "model": {
+                "enabled": settings.model_enable,
                 "preset": preset,
                 "path": str(model_path) if model_path is not None else "",
                 "installed": model_path is not None,

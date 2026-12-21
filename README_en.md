@@ -91,6 +91,7 @@ Notes:
 Change these on the plugin settings page in the WebUI; they take effect immediately, no restart needed.
 
 There are four blocks below: top-level settings (five loose options that stay ungrouped in the WebUI) plus three groups (censoring, model and detection, model review). Each heading matches a group in the WebUI.
+The panel's Settings page lifts the three switches (master `enable`, Model detection `model.enable`, Model review `llm.enable`) into one Switch group at the very front.
 
 ### Top-level settings
 
@@ -127,10 +128,11 @@ There are four blocks below: top-level settings (five loose options that stay un
 ### Model and detection (`model`)
 
 <details>
-<summary>Model and detection (4 options)</summary>
+<summary>Model and detection (5 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
+| Model detection · 模型检测 (`model.enable`) | bool | on | Switch for the local NSFW model detection: turn it off to skip local detection (when you only want the model review) |
 | Model preset · 模型档位 (`model.preset`) | string | `s_int8` | Which weights to use. The realistic family (`s_int8`, `s_fp32`, `m_int8`, `m_fp32`, `n_int8`, `n_fp32`) comes first: it carries scene categories such as anus and make_love and works for both photos and anime art; the anime family (`anime_n`, `anime_s`, `anime_seg_n`, `anime_seg_m`) has higher recall on anime art only |
 | Detection threshold · 检测阈值 (`model.threshold`) | float | 0.05 | Confidence floor for calling something nudity; raise it to censor less but miss more, lower it to be more sensitive |
 | Input size · 推理输入尺寸 (`model.imgsz`) | int | 960 | Size the image is scaled to before inference; larger is slower and finer, and the default 960 gives the tightest boxes on explicit art |

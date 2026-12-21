@@ -91,6 +91,7 @@ await service.review("/path/to/image.jpg")            # 只跑模型审查
 在 WebUI 插件详情页的设置里改，改完即时生效，不用重启。
 
 配置分四块：顶层设置（5 项散项，WebUI 里不分组）+ 三个分组（打码、模型与检测、模型审查），下面的小标题与 WebUI 里的分组一一对应。
+面板「设置」页把三个开关（总开关 `enable`、模型检测 `model.enable`、大模型检测 `llm.enable`）提到最前面单独一组「开关」。
 
 ### 顶层设置
 
@@ -127,10 +128,11 @@ await service.review("/path/to/image.jpg")            # 只跑模型审查
 ### 模型与检测（`model`）
 
 <details>
-<summary>模型与检测（4 项）</summary>
+<summary>模型与检测（5 项）</summary>
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
+| 模型检测（`model.enable`） | bool | 开启 | 本地 NSFW 模型检测的开关：关掉后不走本地检测（只想用大模型检测时关它） |
 | 模型档位（`model.preset`） | string | `s_int8` | 用哪份权重，下拉里直接选。写实族（`s_int8` / `s_fp32` / `m_int8` / `m_fp32` / `n_int8` / `n_fp32`）排在前面：带 anus / make_love 这类场景类别，真人图和二次元图都能用；二次元族（`anime_n` / `anime_s` / `anime_seg_n` / `anime_seg_m`）只对二次元图召回更高。选中的档位没装权重时按「审核失败时」处理 |
 | 检测阈值（`model.threshold`） | float | 0.05 | 判定为裸露部位的置信度下限，调高更保守（糊得更少、漏得更多），调低更敏感 |
 | 推理输入尺寸（`model.imgsz`） | int | 960 | 送进模型前缩到多大，越大越慢也越细；默认 960 在露骨画面上框最贴边 |

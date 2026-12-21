@@ -16,6 +16,8 @@ PLUGIN_DISPLAY_NAME: Final = "出图审核"
 # ---- 出图审核：开关、失败策略、节奏 ----
 
 DEFAULT_SEND_GUARD_ENABLED: Final = False
+# 本地模型检测（第一道闸）的开关：关掉后只跑「大模型检测」（模型审查）；默认开
+DEFAULT_MODEL_ENABLED: Final = True
 # 检测跑不成 / 超时 / 取不到图时怎么办：blur = 整张糊（不需要模型）；drop = 不发这张；pass = 原图放行
 SEND_GUARD_FAIL_MODES: Final = ("blur", "drop", "pass")
 DEFAULT_SEND_GUARD_FAIL_MODE: Final = "blur"
@@ -357,6 +359,7 @@ __all__ = [
     "DEFAULT_LLM_MAX_IMAGES",
     "DEFAULT_LLM_NOTICE",
     "DEFAULT_LLM_TIMEOUT",
+    "DEFAULT_MODEL_ENABLED",
     "DEFAULT_NSFW_AUTO_DOWNLOAD",
     "DEFAULT_NSFW_IMGSZ",
     "DEFAULT_NSFW_LABELS",
