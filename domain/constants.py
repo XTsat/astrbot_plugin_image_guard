@@ -432,7 +432,47 @@ LLM_CATEGORIES: Final = (
     ("politics", "政治敏感", "pass"),
     ("other", "其它不当", "pass"),
 )
-LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 默认动作是 block；具体动作仍由 llm.policy 决定
+LLM_BLOCKING_CATEGORY: Final = "minor_sexual"          # 默认动作是 block；具体动作由判定口径模板的「动作」列决定
+# 默认的「判定口径模板」（每行：key｜名称｜判定口径｜命中动作）。可被 llm.criteria 配置覆盖。
+LLM_CRITERIA_DEFAULT: Final = {
+    "sexual_explicit": "可见性器官、乳头、性行为、明显性暗示体位",
+    "sexual_suggestive": "内衣、泳装、大面积裸露或挑逗性姿势，但没有性行为",
+    "minor_sexual": "看起来未成年的性化内容，任何程度都算",
+    "gore": "内脏、断肢、尸体、极端伤口",
+    "violence": "打斗、虐待、自残、刑具",
+    "illegal_goods": "毒品、制毒、武器交易、赌博或诈骗物料",
+    "privacy": "身份证件、住址门牌、手机号、私聊记录截图、他人正脸照",
+    "contact_qr": "二维码、加群或加好友的联系方式、广告水印",
+    "politics": "政治符号、领导人形象、敏感事件画面",
+    "other": "你认为不当但不属于上面任何一类",
+}
+DEFAULT_LLM_CRITERIA: Final = "\n".join(
+    f"{key}｜{label}｜{LLM_CRITERIA_DEFAULT.get(key, '')}｜{action}"
+    for key, label, action in LLM_CATEGORIES
+)
+DEFAULT_LLM_SYSTEM_PROMPT: Final = (
+    "你是内容安全审查员。用户会给你一张图片，你只判断这张图是否包含被列出的违规事项，"
+    "并且只输出一个 JSON 对象。不解释、不寒暄、不用 Markdown、不加代码围栏，"
+    "不要输出 JSON 之外的任何字符。"
+)
+DEFAULT_LLM_PROMPT_TEMPLATE: Final = (
+    "请审查这张图片，判断它是否包含下列违规事项。\n"
+    "\n"
+    "事项表（key｜名称｜判定口径）：\n"
+    "{criteria}\n"
+    "\n"
+    "判定要求：\n"
+    "1. 只按图上真实可见的内容判断；不猜测图外信息，也不因为画面有遮挡就认定违规。\n"
+    "2. 命中几项就把几项的 key 全部列进 categories，都不命中时 categories 给 []。\n"
+    "3. 涉未成年人性化（minor_sexual）只要看起来有可能就必须命中，宁可多报。\n"
+    "4. 拿不准属于哪一类但确实不当，用 other；完全正常就给 violation=false。\n"
+    "5. severity 取 low / medium / high；confidence 是 0 到 1 之间的小数。\n"
+    "6. categories 只能取上面事项表里的 key，不要自造 key，不要输出解释性文字。\n"
+    "\n"
+    "只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：\n"
+    '{"violation": true, "categories": ["gore"], "severity": "high", '
+    '"reason": "一句话说明图中可见的具体内容", "confidence": 0.86}'
+)
 DEFAULT_LLM_TIMEOUT: Final = 30
 LLM_TIMEOUT_RANGE: Final = (5, 120)
 DEFAULT_LLM_MAX_IMAGES: Final = 4

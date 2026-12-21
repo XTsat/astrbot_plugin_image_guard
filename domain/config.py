@@ -6,6 +6,7 @@ WebUI 里存的是什么类型都不奇怪（字符串数字、被手改过的�
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,9 +22,12 @@ from .constants import (
     DEFAULT_CENSOR_STYLE,
     DEFAULT_FULL_CENSOR_AREA,
     DEFAULT_LLM_CACHE_TTL,
+    DEFAULT_LLM_CRITERIA,
     DEFAULT_LLM_FAIL_ACTION,
     DEFAULT_LLM_MAX_IMAGES,
     DEFAULT_LLM_NOTICE,
+    DEFAULT_LLM_PROMPT_TEMPLATE,
+    DEFAULT_LLM_SYSTEM_PROMPT,
     DEFAULT_LLM_TIMEOUT,
     DEFAULT_MODEL_ENABLED,
     DEFAULT_NSFW_AUTO_DOWNLOAD,
@@ -36,6 +40,7 @@ from .constants import (
     DEFAULT_SEND_GUARD_NOTICE,
     DEFAULT_SEND_GUARD_TIMEOUT,
     LLM_CATEGORIES,
+    LLM_CRITERIA_DEFAULT,
     LLM_FAIL_ACTIONS,
     LLM_MAX_IMAGES_LIMIT,
     LLM_REVIEW_ACTIONS,
@@ -103,26 +108,50 @@ def default_llm_policy() -> dict[str, str]:
     return {key: action for key, _label, action in LLM_CATEGORIES}
 
 
-def _as_llm_policy(value: Any) -> dict[str, str]:
-    """违规事项策略：以默认表为底，只接受已知事项与已知动作。
+@dataclass(frozen=True, slots=True)
+class LLMCriteria:
+    """一条「判定口径」：事项 key、名称、判定口径文字、命中后的动作。"""
 
-    未知 key 直接丢掉（别让一个手改过的配置项带进提示词/决策里），未知动作退回该事项的
-    默认动作——策略表永远是「10 个事项各有一个合法动作」的完整形状，调用方不必再兜底。
+    key: str
+    label: str
+    criteria: str
+    action: str
+
+
+def default_llm_criteria() -> list[LLMCriteria]:
+    """内置的 10 条判定口径（与 ``LLM_CATEGORIES`` / ``LLM_CRITERIA_DEFAULT`` 一致）。"""
+    return [
+        LLMCriteria(key, label, LLM_CRITERIA_DEFAULT.get(key, ""), action)
+        for key, label, action in LLM_CATEGORIES
+    ]
+
+
+def parse_llm_criteria(text: Any) -> list[LLMCriteria]:
+    """解析「判定口径模板」：一行一条，``key｜名称｜判定口径｜动作``。
+
+    空文本 / 一行都解析不出来 → 退回内置 10 条。``#`` 开头的行当注释跳过。
     """
-    policy = default_llm_policy()
-    for raw_key, raw_action in _as_mapping(value).items():
-        key = str(raw_key or "").strip()
-        if key not in policy:
-            logger.debug(f"[{PLUGIN_NAME}] 忽略未知的审查事项配置：{key}")
+    raw = str(text or "").strip()
+    if not raw:
+        return default_llm_criteria()
+
+    parsed: dict[str, LLMCriteria] = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
             continue
-        action = str(raw_action or "").strip().lower()
-        if action in LLM_REVIEW_ACTIONS:
-            policy[key] = action
-        elif action:
-            logger.debug(
-                f"[{PLUGIN_NAME}] 审查事项 {key} 的动作 {action} 不认识，退回默认 {policy[key]}"
-            )
-    return policy
+        parts = [part.strip() for part in re.split(r"[｜|]", line)]
+        if len(parts) < 3 or not parts[0]:
+            logger.debug(f"[{PLUGIN_NAME}] 忽略格式不对的判定口径行：{line[:60]}")
+            continue
+        key = parts[0].strip().lower()
+        label = parts[1] or key
+        criteria = parts[2]
+        action = parts[3].strip().lower() if len(parts) > 3 else "pass"
+        if action not in LLM_REVIEW_ACTIONS:
+            action = "pass"
+        parsed[key] = LLMCriteria(key, label, criteria, action)
+    return list(parsed.values()) or default_llm_criteria()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,13 +175,12 @@ class Settings:
     # ---- 模型审查（第二道闸：把整张图交给能看图的模型判断违规事项）----
     llm_enable: bool = False
     llm_provider_id: str = ""
-    llm_model: str = ""
+    llm_system_prompt: str = DEFAULT_LLM_SYSTEM_PROMPT
+    llm_prompt: str = DEFAULT_LLM_PROMPT_TEMPLATE
+    llm_criteria: str = DEFAULT_LLM_CRITERIA
     llm_timeout: int = DEFAULT_LLM_TIMEOUT
     llm_max_images: int = DEFAULT_LLM_MAX_IMAGES
     llm_fail_action: str = DEFAULT_LLM_FAIL_ACTION
-    # category → action；缺项用 LLM_CATEGORIES 的默认，未知 key 丢弃，未知动作退回默认
-    llm_policy: dict[str, str] = field(default_factory=default_llm_policy)
-    llm_extra_rules: str = ""
     llm_notice: bool = DEFAULT_LLM_NOTICE
     llm_cache_ttl: int = DEFAULT_LLM_CACHE_TTL
 
@@ -235,7 +263,10 @@ class Settings:
                 switches.get("llm"), _as_bool(llm.get("enable"), False)
             ),
             llm_provider_id=str(llm.get("provider_id") or "").strip(),
-            llm_model=str(llm.get("model") or "").strip(),
+            llm_system_prompt=str(llm.get("system_prompt") or "").strip()
+            or DEFAULT_LLM_SYSTEM_PROMPT,
+            llm_prompt=str(llm.get("prompt") or "").strip() or DEFAULT_LLM_PROMPT_TEMPLATE,
+            llm_criteria=str(llm.get("criteria") or "").strip() or DEFAULT_LLM_CRITERIA,
             llm_timeout=_as_int(
                 llm.get("timeout"),
                 DEFAULT_LLM_TIMEOUT,
@@ -251,8 +282,6 @@ class Settings:
             llm_fail_action=_as_choice(
                 llm.get("fail_action"), LLM_FAIL_ACTIONS, DEFAULT_LLM_FAIL_ACTION
             ),
-            llm_policy=_as_llm_policy(llm.get("policy")),
-            llm_extra_rules=str(llm.get("extra_rules") or ""),
             llm_notice=_as_bool(llm.get("notice"), DEFAULT_LLM_NOTICE),
             llm_cache_ttl=_as_int(
                 llm.get("cache_ttl"), DEFAULT_LLM_CACHE_TTL, low=0, high=3600
@@ -283,16 +312,21 @@ class Settings:
             self.model_enable,
             self.llm_enable,
             self.llm_provider_id,
-            self.llm_model,
+            self.llm_system_prompt,
+            self.llm_prompt,
+            self.llm_criteria,
             self.llm_timeout,
             self.llm_max_images,
             self.llm_fail_action,
-            # dict 不能直接进签名比较，摊成有序元组：既能比较也能看出改了哪一项
-            tuple(sorted(self.llm_policy.items())),
-            self.llm_extra_rules,
             self.llm_notice,
             self.llm_cache_ttl,
         )
 
 
-__all__ = ["Settings", "default_llm_policy"]
+__all__ = [
+    "LLMCriteria",
+    "Settings",
+    "default_llm_criteria",
+    "default_llm_policy",
+    "parse_llm_criteria",
+]

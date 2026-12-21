@@ -35,19 +35,17 @@ from typing import TYPE_CHECKING, Any, Final
 from PIL import Image
 from astrbot.api import logger
 
-from ..domain.config import Settings
+from ..domain.config import Settings, parse_llm_criteria
 from ..domain.constants import (
     CENSOR_BLOCK_RANGE,
     CENSOR_PADDING_RANGE,
     CENSOR_STYLE_LABELS,
     CENSOR_STYLES,
     DEFAULT_CENSOR_STYLE,
-    LLM_CATEGORIES,
     LLM_FAIL_ACTION_LABELS,
     LLM_FAIL_ACTIONS,
     DEFAULT_LLM_FAIL_ACTION,
     LLM_REVIEW_ACTION_LABELS,
-    LLM_REVIEW_ACTIONS,
     MAX_CENSOR_BOXES,
     NSFW_MIN_MODEL_BYTES,
     NSFW_MODEL_PRESETS,
@@ -648,7 +646,7 @@ class PanelService:
             "action_label": _action_label("pass"),
             "fail_action_label": _fail_action_text(fail_action),
             "provider": str(settings.llm_provider_id or ""),
-            "model": str(settings.llm_model or ""),
+            "model": "",
         }
 
         if reviewer is None:
@@ -705,6 +703,7 @@ class PanelService:
         """「模型审查」组的只读快照：开关、提供商、可选提供商、失败策略、策略表。"""
         reviewer = self._reviewer
         policy = reviewer.policy if reviewer is not None else _llm_policy(settings)
+        criteria = parse_llm_criteria(settings.llm_criteria)
         fail_action = (
             reviewer.fail_action
             if reviewer is not None
@@ -719,8 +718,8 @@ class PanelService:
             "stats": _review_stats(reviewer),
             "policy": policy,
             "categories": [
-                {"key": key, "label": label, "action": policy.get(key, action)}
-                for key, label, action in LLM_CATEGORIES
+                {"key": item.key, "label": item.label, "action": policy.get(item.key, item.action)}
+                for item in criteria
             ],
         }
 
@@ -1347,12 +1346,8 @@ def _review_stats(reviewer: Any) -> dict[str, int]:
 
 
 def _llm_policy(settings: Settings) -> dict[str, str]:
-    """配置快照里的策略表收敛成完整形状（10 个事项各有一个合法动作）。"""
-    policy = {key: action for key, _label, action in LLM_CATEGORIES}
-    for key, action in dict(settings.llm_policy or {}).items():
-        if key in policy and action in LLM_REVIEW_ACTIONS:
-            policy[key] = action
-    return policy
+    """配置快照里的判定口径模板 → 「事项 → 动作」表。"""
+    return {item.key: item.action for item in parse_llm_criteria(settings.llm_criteria)}
 
 
 def _coerce_fail_action(value: Any) -> str:

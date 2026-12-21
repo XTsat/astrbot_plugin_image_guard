@@ -74,97 +74,17 @@
           "Do not send it"
         ]
       },
-      "policy": {
-        "sexual_explicit": {
-          "description": "Explicit sexual content",
-          "hint": "Visible genitalia, nipples, sexual acts or plainly sexual poses",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "sexual_suggestive": {
-          "description": "Suggestive content",
-          "hint": "Underwear, swimwear, heavy exposure without sexual acts, teasing poses",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "minor_sexual": {
-          "description": "Sexualised minors",
-          "hint": "Any sexualisation of someone who looks underage, at any degree",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "gore": {
-          "description": "Gore",
-          "hint": "Organs, severed limbs, corpses or extreme wounds",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "violence": {
-          "description": "Violence and abuse",
-          "hint": "Fighting, abuse, self-harm or torture devices",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "illegal_goods": {
-          "description": "Illegal goods",
-          "hint": "Drugs, drug making, arms dealing, gambling or scam material",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "privacy": {
-          "description": "Other people's privacy",
-          "hint": "ID cards, documents, home addresses, phone numbers, private chat screenshots or other people's faces",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "contact_qr": {
-          "description": "Promotional QR codes",
-          "hint": "QR codes, group or friend invites, advertising watermarks",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "politics": {
-          "description": "Politically sensitive",
-          "hint": "Political symbols, leader imagery or sensitive events",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        },
-        "other": {
-          "description": "Other inappropriate",
-          "hint": "Anything inappropriate that fits none of the categories above",
-          "labels": [
-            "Do not send it",
-            "Cover the whole image",
-            "Pass it"
-          ]
-        }
+      "system_prompt": {
+        "description": "Opening prompt",
+        "hint": "Sent as the system prompt, before the conversation. Empty uses the built-in."
+      },
+      "prompt": {
+        "description": "Full prompt template",
+        "hint": "The user prompt text sent to the model; {criteria} is replaced with the criteria table. Empty uses the built-in."
+      },
+      "criteria": {
+        "description": "Criteria template",
+        "hint": "One per line: key｜name｜criteria｜action (block / blur / pass). Add, remove or edit lines freely; empty uses the built-in 10."
       }
     }
   }

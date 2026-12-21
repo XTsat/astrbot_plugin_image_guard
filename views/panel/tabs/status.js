@@ -105,7 +105,7 @@ export default {
             <h2>违规事项与动作</h2>
             <span class="muted-line" id="sPolicyCount"></span>
           </div>
-          <p class="legend">模型命中哪一类就按哪一列的动作处理；多类同时命中取最严的一档。下拉直接改，立即生效。</p>
+          <p class="legend">模型命中哪一类就按对应动作处理；多类同时命中取最严的一档。要改判定口径与动作，去「设置 → 模型审查 → 判定口径模板」里改（一行一条）。</p>
           <div class="table-scroll">
             <table class="data-table" id="sPolicy"></table>
           </div>
@@ -273,7 +273,7 @@ export default {
       });
     }
 
-    /** 违规事项表：每行一个下拉，动作选项来自 schema 的 llm.policy.<key>。 */
+    /** 违规事项表：从 llm.criteria 解析出来，只读展示（改在「设置」页的判定口径模板里）。 */
     function renderPolicy(info) {
       const table = el("sPolicy");
       const empty = el("sPolicyEmpty");
@@ -286,15 +286,14 @@ export default {
         return;
       }
       empty.hidden = true;
-      table.innerHTML = `<thead><tr><th>事项</th><th>命中后的动作</th><th>配置项</th></tr></thead><tbody>${categories
-        .map((item) => {
-          const path = `llm.policy.${item.key}`;
-          return `<tr data-row="${escapeHtml(path)}">
+      table.innerHTML = `<thead><tr><th>事项</th><th>key</th><th>命中后的动作</th></tr></thead><tbody>${categories
+        .map(
+          (item) => `<tr>
             <td>${escapeHtml(item.label || item.key || "")}</td>
-            <td>${selectControl(path, item.action, ACTION_LABELS)}</td>
-            <td class="mono muted">${escapeHtml(path)}</td>
-          </tr>`;
-        })
+            <td class="mono muted">${escapeHtml(item.key || "")}</td>
+            <td>${escapeHtml(ACTION_LABELS[item.action] || item.action || "")}</td>
+          </tr>`,
+        )
         .join("")}</tbody>`;
     }
 

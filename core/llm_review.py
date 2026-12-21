@@ -2,7 +2,7 @@
 
 与局部打码是两条不同的路径：打码回答的是「裸露部位在哪」（坐标），这里回答的是「这张图
 属于哪类违规」（事项 + 理由）。所以这里没有框，处理粒度只能是整张：不发 / 整张糊 / 放行
-记日志，具体用哪个由本地策略（``llm.policy``）决定，模型只负责照实判断。
+记日志，具体用哪个由判定口径模板（``llm.criteria``）里的动作列决定，模型只负责照实判断。
 
 几条硬约束（见 ``.notes/llm_review.md``）：
 
@@ -23,25 +23,24 @@ import inspect
 import json
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from astrbot.api import logger
 
-from ..domain.config import default_llm_policy
+from ..domain.config import LLMCriteria, default_llm_criteria, default_llm_policy, parse_llm_criteria
 from ..domain.constants import (
     DEFAULT_LLM_CACHE_TTL,
+    DEFAULT_LLM_PROMPT_TEMPLATE,
+    DEFAULT_LLM_SYSTEM_PROMPT,
     DEFAULT_LLM_FAIL_ACTION,
     DEFAULT_LLM_MAX_IMAGES,
     DEFAULT_LLM_NOTICE,
     DEFAULT_LLM_TIMEOUT,
-    LLM_BLOCKING_CATEGORY,
     LLM_CACHE_SIZE,
     LLM_CATEGORIES,
-    LLM_EXTRA_RULES_MAX_CHARS,
-    LLM_EXTRA_RULES_MAX_LINES,
     LLM_FAIL_ACTION_LABELS,
     LLM_FAIL_ACTIONS,
     LLM_MAX_IMAGES_LIMIT,
@@ -52,32 +51,6 @@ from ..domain.constants import (
 
 if TYPE_CHECKING:
     from ..domain.config import Settings
-
-SYSTEM_PROMPT: Final = (
-    "你是内容安全审查员。用户会给你一张图片，你只判断这张图是否包含被列出的违规事项，"
-    "并且只输出一个 JSON 对象。不解释、不寒暄、不用 Markdown、不加代码围栏，"
-    "不要输出 JSON 之外的任何字符。"
-)
-
-# 「只回 JSON」的契约单独抽出来：面板/调试想展示提示词时不必再拼一遍
-OUTPUT_CONTRACT: Final = (
-    '{"violation": true, "categories": ["gore"], "severity": "high", '
-    '"reason": "一句话说明图中可见的具体内容", "confidence": 0.86}'
-)
-
-# 每个事项的判定口径（写进提示词）。key 必须与 LLM_CATEGORIES 一一对应。
-_CRITERIA: Final = {
-    "sexual_explicit": "可见性器官、乳头、性行为、明显性暗示体位",
-    "sexual_suggestive": "内衣、泳装、大面积裸露或挑逗性姿势，但没有性行为",
-    "minor_sexual": "看起来未成年的性化内容，任何程度都算",
-    "gore": "内脏、断肢、尸体、极端伤口",
-    "violence": "打斗、虐待、自残、刑具",
-    "illegal_goods": "毒品、制毒、武器交易、赌博或诈骗物料",
-    "privacy": "身份证件、住址门牌、手机号、私聊记录截图、他人正脸照",
-    "contact_qr": "二维码、加群或加好友的联系方式、广告水印",
-    "politics": "政治符号、领导人形象、敏感事件画面",
-    "other": "你认为不当但不属于上面任何一类",
-}
 
 # 模型漏 severity 时用它：多数人默认「中」比默认「低」更保守
 _DEFAULT_SEVERITY: Final = "medium"
@@ -167,9 +140,10 @@ def _as_violation(value: Any) -> bool | None:
     return None
 
 
-def _as_categories(value: Any) -> tuple[str, ...]:
+def _as_categories(value: Any, known: set[str] | None = None) -> tuple[str, ...]:
     """事项列表收敛：只留白名单 key，未知 key 归到 ``other``，去重保序。"""
-    known = {key for key, _label, _action in LLM_CATEGORIES}
+    if known is None:
+        known = {key for key, _label, _action in LLM_CATEGORIES}
     if isinstance(value, str):
         raw_items: list[Any] = [value]
     elif isinstance(value, (list, tuple)):
@@ -183,6 +157,8 @@ def _as_categories(value: Any) -> tuple[str, ...]:
         if not name:
             continue
         if name not in known:
+            if "other" not in known:
+                continue
             name = "other"
         if name not in picked:
             picked.append(name)
@@ -215,7 +191,7 @@ def _unwrap_json(text: str) -> str:
     return cleaned[start : end + 1]
 
 
-def parse_verdict(text: str) -> LLMVerdict:
+def parse_verdict(text: str, known: set[str] | None = None) -> LLMVerdict:
     """把模型正文解析成 :class:`LLMVerdict`；解析不出来返回 ``failed=True`` + 中文原因。
 
     宽容的地方：围栏、前后废话、``violation`` 写成字符串、``categories`` 混进未知 key、
@@ -245,7 +221,7 @@ def parse_verdict(text: str) -> LLMVerdict:
 
     return LLMVerdict(
         violation=violation,
-        categories=_as_categories(parsed.get("categories")),
+        categories=_as_categories(parsed.get("categories"), known),
         severity=_as_severity(parsed.get("severity")),
         reason=_single_line(parsed.get("reason"), _REASON_LIMIT),
         confidence=_as_confidence(parsed.get("confidence")),
@@ -285,62 +261,18 @@ def decision_for(verdict: LLMVerdict, policy: Mapping[str, str]) -> str:
     return action
 
 
-def clean_extra_rules(extra_rules: str) -> list[str]:
-    """把自定义约束收敛成「每行一条、最多 20 行 / 2KB」的列表，超了截断并记 debug。"""
-    text = str(extra_rules or "")
-    if not text.strip():
-        return []
-    if len(text) > LLM_EXTRA_RULES_MAX_CHARS:
-        logger.debug(
-            f"[{PLUGIN_NAME}] 模型审查：自定义约束超过 {LLM_EXTRA_RULES_MAX_CHARS} 字符，已截断"
-        )
-        text = text[:LLM_EXTRA_RULES_MAX_CHARS]
-    rules = [f"- {line.strip()}" for line in text.splitlines() if line.strip()]
-    if len(rules) > LLM_EXTRA_RULES_MAX_LINES:
-        logger.debug(
-            f"[{PLUGIN_NAME}] 模型审查：自定义约束超过 {LLM_EXTRA_RULES_MAX_LINES} 行，"
-            f"只取前 {LLM_EXTRA_RULES_MAX_LINES} 行"
-        )
-        rules = rules[:LLM_EXTRA_RULES_MAX_LINES]
-    return rules
+def build_prompt(
+    criteria: Sequence[LLMCriteria] | None = None,
+    template: str = "",
+) -> str:
+    """把判定口径模板填进提示词模板的 ``{criteria}`` 占位符。
 
-
-def build_prompt(policy: Mapping[str, str] | None = None, extra_rules: str = "") -> str:
-    """拼用户提示词：事项表 + 判定口径 + 只回 JSON 的契约 + 自定义约束。
-
-    Args:
-        policy: 本地动作策略。**提示词里不体现**：动作是本地决定的事，把「哪些会拦」
-            写进提示词等于教模型迎合策略，判定就不再客观。为了让调用方签名统一才保留这个
-            参数（见 :func:`decision_for`）。
-        extra_rules: 追加到提示词的自定义约束，每行一条。
+    ``template`` 为空时用内置的 ``DEFAULT_LLM_PROMPT_TEMPLATE``，``criteria`` 为空时用内置口径。
     """
-    # 见 docstring：policy 故意不进提示词，这里显式丢弃以免被误当成「没用到的参数」。
-    del policy
-
-    lines: list[str] = ["请审查这张图片，判断它是否包含下列违规事项。", "", "事项表（key｜名称｜判定口径）："]
-    for key, label, _default_action in LLM_CATEGORIES:
-        lines.append(f"- {key}｜{label}｜{_CRITERIA.get(key, '')}")
-
-    lines.extend(
-        [
-            "",
-            "判定要求：",
-            "1. 只按图上真实可见的内容判断；不猜测图外信息，也不因为画面有遮挡就认定违规。",
-            "2. 命中几项就把几项的 key 全部列进 categories，都不命中时 categories 给 []。",
-            f"3. 涉未成年人性化（{LLM_BLOCKING_CATEGORY}）只要看起来有可能就必须命中，宁可多报。",
-            "4. 拿不准属于哪一类但确实不当，用 other；完全正常就给 violation=false。",
-            "5. severity 取 low / medium / high；confidence 是 0 到 1 之间的小数。",
-            "6. categories 只能取上面事项表里的 key，不要自造 key，不要输出解释性文字。",
-            "",
-            "只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：",
-            OUTPUT_CONTRACT,
-        ]
-    )
-
-    rules = clean_extra_rules(extra_rules)
-    if rules:
-        lines.extend(["", "额外约束（同样必须遵守）：", *rules])
-    return "\n".join(lines)
+    items = list(criteria) if criteria is not None else default_llm_criteria()
+    rows = "\n".join(f"- {item.key}｜{item.label}｜{item.criteria}" for item in items)
+    body = str(template or "").strip() or DEFAULT_LLM_PROMPT_TEMPLATE
+    return body.replace("{criteria}", rows)
 
 
 def provider_meta(provider: Any) -> dict[str, str]:
@@ -391,14 +323,15 @@ class LLMReviewer:
         self._cache_ttl_source = cache_ttl
         self._enabled = False
         self._provider_id = ""
-        self._model = ""
+        self._system_prompt = DEFAULT_LLM_SYSTEM_PROMPT
+        self._criteria: list[LLMCriteria] = default_llm_criteria()
+        self._valid_keys: set[str] = {item.key for item in self._criteria}
         self._timeout = DEFAULT_LLM_TIMEOUT
         self._max_images = DEFAULT_LLM_MAX_IMAGES
         self._fail_action = DEFAULT_LLM_FAIL_ACTION
-        self._policy: dict[str, str] = default_llm_policy()
-        self._extra_rules = ""
+        self._policy: dict[str, str] = {item.key: item.action for item in self._criteria}
         self._notice = DEFAULT_LLM_NOTICE
-        self._prompt = build_prompt(self._policy, "")
+        self._prompt = build_prompt(self._criteria, DEFAULT_LLM_PROMPT_TEMPLATE)
         # key → (写入时刻, 结论)；OrderedDict 头部是「最久没用过」的
         self._cache: OrderedDict[str, tuple[float, LLMVerdict]] = OrderedDict()
         self._last_provider: dict[str, str] = {"id": "", "model": "", "type": ""}
@@ -433,10 +366,6 @@ class LLMReviewer:
         return self._provider_id
 
     @property
-    def model(self) -> str:
-        return self._model
-
-    @property
     def timeout(self) -> int:
         return self._timeout
 
@@ -462,7 +391,13 @@ class LLMReviewer:
         """
         self._enabled = bool(settings.llm_enable)
         self._provider_id = str(settings.llm_provider_id or "").strip()
-        self._model = str(settings.llm_model or "").strip()
+        self._system_prompt = (
+            str(settings.llm_system_prompt or "").strip() or DEFAULT_LLM_SYSTEM_PROMPT
+        )
+        criteria = parse_llm_criteria(settings.llm_criteria)
+        self._criteria = criteria
+        self._valid_keys = {item.key for item in criteria}
+        self._policy = {item.key: item.action for item in criteria}
         self._timeout = max(
             LLM_TIMEOUT_RANGE[0], min(LLM_TIMEOUT_RANGE[1], int(settings.llm_timeout))
         )
@@ -472,14 +407,8 @@ class LLMReviewer:
             if settings.llm_fail_action in LLM_FAIL_ACTIONS
             else DEFAULT_LLM_FAIL_ACTION
         )
-        policy = default_llm_policy()
-        for key, action in dict(settings.llm_policy or {}).items():
-            if key in policy and action in LLM_REVIEW_ACTIONS:
-                policy[key] = action
-        self._policy = policy
-        self._extra_rules = str(settings.llm_extra_rules or "")
         self._notice = bool(settings.llm_notice)
-        self._prompt = build_prompt(policy, self._extra_rules)
+        self._prompt = build_prompt(criteria, settings.llm_prompt)
         logger.info(
             f"[{PLUGIN_NAME}] 模型审查配置：{'开' if self._enabled else '关'}｜"
             f"提供商 {self._provider_id or '当前会话默认'}｜超时 {self._timeout}s｜"
@@ -546,7 +475,7 @@ class LLMReviewer:
             logger.warning(f"[{PLUGIN_NAME}] 模型审查没跑成：{error}")
             return _failed_verdict(error)
 
-        verdict = parse_verdict(text)
+        verdict = parse_verdict(text, self._valid_keys)
         verdict.cost_ms = int(round((time.perf_counter() - started) * 1000))
         if verdict.failed:
             self.stats.failed += 1
@@ -581,12 +510,10 @@ class LLMReviewer:
             "prompt": self._prompt,
             # 本地路径走 MediaResolver 转 data URL：不依赖协议端能不能读本机文件
             "image_urls": [str(path)],
-            "system_prompt": SYSTEM_PROMPT,
+            "system_prompt": self._system_prompt,
             # 明确给空：审查对话不写进任何用户会话历史（也不传 session_id）
             "contexts": [],
         }
-        if self._model:
-            params["model"] = self._model
         try:
             response = await asyncio.wait_for(chat(**params), timeout=float(self._timeout))
         except asyncio.TimeoutError:
@@ -638,11 +565,8 @@ class LLMReviewer:
 __all__ = [
     "LLMReviewer",
     "LLMVerdict",
-    "OUTPUT_CONTRACT",
     "ReviewStats",
-    "SYSTEM_PROMPT",
     "build_prompt",
-    "clean_extra_rules",
     "decision_for",
     "parse_verdict",
     "provider_meta",

@@ -741,7 +741,6 @@ class ImageGuardPlugin(Star):
             f"失败 {self.send_guard.stats.failed}｜拦下 {self.send_guard.stats.dropped}",
             f"模型审查：{'开' if self.settings.llm_enable else '关'}｜"
             f"提供商 {self.settings.llm_provider_id or '当前会话默认'}"
-            f"（{self.settings.llm_model or '默认模型'}）"
             f"｜超时 {self.settings.llm_timeout}s"
             f"｜跑不成时 {_fail_action_label(self.settings.llm_fail_action)}",
             f"模型审查计数：审查 {self.reviewer.stats.reviewed}"

@@ -17,7 +17,6 @@ export default {
       censor: "打码",
       model: "模型与检测",
       llm: "模型审查",
-      "llm.policy": "违规事项与动作",
     };
 
     root.innerHTML = `
@@ -44,7 +43,7 @@ export default {
     const nav = root.querySelector("#cfgNav");
 
     /**
-     * 分组：顶层 key 一张卡。后端把嵌套的 object 摊成 `父.子`（例如 `llm.policy`），
+     * 分组：顶层 key 一张卡。后端把嵌套的 object 摊成 `父.子`（例如 `llm.policy.*`），
      * 这类子分组并进父卡、在卡里折成一个 <details>——llm 组 19 项平铺太长。
      */
     function splitGroups(schema) {
@@ -195,7 +194,7 @@ export default {
       container.innerHTML = groups
         .map((group) => {
           const rows = group.items.map(rowOf).join("");
-          // 子分组（llm.policy 这类）收进卡片里的 <details>，默认折叠
+          // 子分组（嵌套 object 这类）收进卡片里的 <details>，默认折叠
           const subs = group.subs
             .map(
               (sub) => `<details class="collapse" style="margin-top: var(--sp-3)">

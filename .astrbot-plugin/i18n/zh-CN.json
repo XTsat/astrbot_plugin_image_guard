@@ -74,77 +74,17 @@
           "不发这张"
         ]
       },
-      "policy": {
-        "sexual_explicit": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "sexual_suggestive": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "minor_sexual": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "gore": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "violence": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "illegal_goods": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "privacy": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "contact_qr": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "politics": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        },
-        "other": {
-          "labels": [
-            "不发这张",
-            "整张糊",
-            "放行"
-          ]
-        }
+      "system_prompt": {
+        "description": "开头提示词",
+        "hint": "作为 system 提示词发给模型，放在对话最前。留空用内置默认值。"
+      },
+      "prompt": {
+        "description": "完整提示词模板",
+        "hint": "发给模型的用户提示词全文，可用 {criteria} 占位符引用「判定口径模板」；留空用内置默认。"
+      },
+      "criteria": {
+        "description": "判定口径模板",
+        "hint": "一行一条：key｜名称｜判定口径｜动作（block / blur / pass）。可自由增删改；留空用内置 10 条。"
       }
     }
   }

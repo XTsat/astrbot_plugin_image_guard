@@ -151,19 +151,20 @@ The model review switch lives in the Switches group (`switches.llm`); these are 
 | Provider · 提供商 (`llm.provider_id`) | string | empty | Which chat model reviews the image, picked from the providers you have configured (empty means the current session model). It must accept images — a text-only model fails immediately |
 
 <details>
-<summary>Model review (the other 7 options + 10 violation categories)</summary>
+<summary>Model review (the other 8 options)</summary>
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| Model name · 模型名 (`llm.model`) | string | empty | Optional override of the provider's default model |
+| Opening prompt · 开头提示词 (`llm.system_prompt`) | text | built-in | Sent as the system prompt, before the conversation; empty uses the built-in |
+| Full prompt template · 完整提示词模板 (`llm.prompt`) | text | built-in | The user prompt text sent to the model; `{criteria}` is replaced with the criteria table. Empty uses the built-in |
+| Criteria template · 判定口径模板 (`llm.criteria`) | text | built-in 10 lines | One per line: `key｜name｜criteria｜action` (`block` / `blur` / `pass`). Add or remove a line to add or drop a category; empty uses the built-in 10 |
 | Review timeout in seconds · 单张审查超时（秒） (`llm.timeout`) | int | 30 | Timeout per image; falling back to the failure option below |
 | Images reviewed per message · 单条消息最多审几张 (`llm.max_images`) | int | 4 | Extra images are not reviewed and go straight to local detection (saves cost, avoids false blocks); 0 means no limit |
 | When the review cannot run · 审查跑不成时 (`llm.fail_action`) | string | pass the original | On timeout, error or a model without image support: pass the original through (default, local detection is skipped too), follow the local result instead, cover the whole image, or do not send it |
 | Notice after a model block · 拦下后补一句提示 (`llm.notice`) | bool | off | Add “N image(s) failed the model review and were dropped” to the message, without naming the category |
 | Verdict cache in seconds · 判定缓存（秒） (`llm.cache_ttl`) | int | 600 | The same image is not reviewed twice within this window; 0 disables caching |
-| Extra rules · 自定义约束 (`llm.extra_rules`) | text | empty | Extra requirements for the model, one per line, up to 20 lines |
 
-**Violation categories (`llm.policy.*`)** each take their own action — do not send it / cover the whole image / pass. Defaults:
+**Criteria template (`llm.criteria`)** one line each, format `key｜name｜criteria｜action`, where action is `block` (do not send) / `blur` (cover the whole image) / `pass` — it defines both the categories and their actions. Defaults:
 
 | Category | key | Default action |
 |----------|-----|----------------|
@@ -178,7 +179,7 @@ The model review switch lives in the Switches group (`switches.llm`); these are 
 | Politically sensitive | `politics` | pass |
 | Other inappropriate | `other` | pass |
 
-When several categories match, the strictest action wins: do not send > cover whole image > pass. Every category's action can be changed; `minor_sexual` defaults to “do not send” and is best left that way, but it can be relaxed to “cover whole image” or “pass” when you genuinely need it.
+When several categories match, the strictest action wins: do not send > cover whole image > pass. Add, remove or edit any line in the template to change the categories, criteria and actions; `minor_sexual` defaults to “do not send” and is best left that way.
 
 </details>
 
